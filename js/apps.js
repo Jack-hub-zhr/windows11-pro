@@ -23,7 +23,9 @@
         'Program Files': d({ 'Microsoft Office': d({}), 'Windows NT': d({}) }),
         '用户': d({
           [USER]: d({
-            '桌面': d({}),
+            '桌面': d({
+              '会议纪要.txt': f('txt', '2026/12/03 09:41', '4 KB', { text: '会议纪要\n\n时间：2026 年 12 月 3 日 09:30\n地点：线上会议\n\n议题：\n1. 桌面端 UI 复刻项目排期\n2. 深色主题视觉规范\n3. 交付节点与验收标准\n\n结论：本周完成窗口系统与任务栏，\n下周完成资源管理器与设置应用。\n' })
+            }),
             '文档': d({
               '季度经营报告.docx': f('doc', '2026/12/01 16:20', '248 KB'),
               '2027 预算表.xlsx': f('xls', '2026/11/28 10:05', '86 KB'),
@@ -59,7 +61,7 @@
 
   function resolve(path) {
     if (!path || !path.length) return null;
-    if (path.length === 1 && (path[0] === 'home' || path[0] === 'thispc' || path[0] === 'gallery')) return { type: path[0] };
+    if (path.length === 1 && (path[0] === 'home' || path[0] === 'thispc' || path[0] === 'gallery' || path[0] === 'trash')) return { type: path[0] };
     let node = FS[path[0]];
     for (let i = 1; i < path.length; i++) {
       if (!node || !node.children) return null;
@@ -67,7 +69,7 @@
     }
     return node || null;
   }
-  const pathStr = p => (p.length === 1 && ['home', 'thispc', 'gallery'].includes(p[0])) ? ({ home: '主页', thispc: '此电脑', gallery: '图库' }[p[0]]) : p.join('\\');
+  const pathStr = p => (p.length === 1 && ['home', 'thispc', 'gallery', 'trash'].includes(p[0])) ? ({ home: '主页', thispc: '此电脑', gallery: '图库', trash: '回收站' }[p[0]]) : p.join('\\');
 
   function allFiles() {
     const out = [];
@@ -82,14 +84,93 @@
   const recentFiles = () => allFiles().filter(x => x.node.type === 'file').sort((a, b) => (b.node.modified > a.node.modified ? 1 : -1)).slice(0, 7);
   const imageFiles = () => allFiles().filter(x => x.node.kind === 'img');
 
+  /* 回收站：{ name, kind, icon, node, parent, from, restore } */
+  const TRASH = [];
+  function trashAdd(entry) { TRASH.unshift(entry); return entry; }
+
+  /* 打开一个文件（文件夹 / 驱动器由调用方自行导航） */
+  function openEntry(p, name) {
+    const node = resolve(p);
+    if (!node) return false;
+    let item = node.children && node.children[name];
+    if (!item) {
+      const pool = node.type === 'home' ? recentFiles() : node.type === 'gallery' ? imageFiles() : [];
+      const hit = pool.find(x => x.name === name);
+      if (hit) item = hit.node;
+    }
+    if (!item || item.type === 'folder' || item.type === 'drive') return false;
+    if (item.kind === 'txt') Apps.notepad.create({ name, text: item.text || '' });
+    else if (item.kind === 'img') Apps.photos.create({ name, src: item.dataUrl });
+    else if (window.Apps.viewer) Apps.viewer.create({ name, kind: item.kind, size: item.size, modified: item.modified, text: item.text });
+    else Shell.toast('Windows', `没有可用于打开“${name}”的应用。`);
+    return true;
+  }
+
+  /* 虚拟文件系统发生变更后通知桌面刷新图标 */
+  const fsChanged = () => document.dispatchEvent(new CustomEvent('fs-change'));
+
+  window.FSUtil = { FS, resolve, pathStr, userDir, nowStr, p2, f, d, USER, TYPE_LABEL, TRASH, trashAdd, openEntry, allFiles, recentFiles, imageFiles, fsChanged };
+
   /* ======================= 文件资源管理器 ======================= */
   function createExplorer(opts) {
     let w;
     const st = {
       tabs: [{ path: opts.path || ['home'], hist: [opts.path || ['home']], hi: 0 }],
-      active: 0, view: 'details', sort: 'name', sel: new Set(), editing: null
+      active: 0, view: 'details', sort: 'name', sel: new Set(), editing: null, clip: null
     };
     const tab = () => st.tabs[st.active];
+    const iconOf = n => n.type === 'folder' ? 'folder' : ({ txt: 'txt', doc: 'doc', xls: 'doc', img: 'img', zip: 'zip', pdf: 'doc', exe: 'doc' }[n.kind] || 'txt');
+
+    /* 在当前视图里定位一个项目的真实位置（主页 / 图库里是虚拟列表） */
+    function locate(name) {
+      const node = resolve(tab().path);
+      if (node && node.children && node.children[name]) return { parent: node, node: node.children[name] };
+      const pool = node && node.type === 'home' ? recentFiles() : node && node.type === 'gallery' ? imageFiles() : [];
+      const hit = pool.find(x => x.name === name);
+      if (!hit) return null;
+      const parent = resolve(hit.path.slice(0, -1));
+      return parent && parent.children ? { parent, node: hit.node } : null;
+    }
+    function toTrash(name) {
+      const hit = locate(name);
+      if (!hit) return false;
+      delete hit.parent.children[name];
+      trashAdd({ name, kind: hit.node.type === 'folder' ? 'folder' : hit.node.kind, icon: iconOf(hit.node), node: hit.node, parent: hit.parent, from: pathStr(tab().path) });
+      return true;
+    }
+    function newItem(kind) {
+      const node = resolve(tab().path);
+      if (!node || !node.children) { Shell.toast('文件资源管理器', '此位置无法新建项目。'); return; }
+      const base = kind === 'folder' ? '新建文件夹' : '新建文本文档';
+      let n = base, i = 2;
+      while (node.children[n]) n = `${base} ${i++}`;
+      node.children[n] = kind === 'folder' ? d({}, nowStr()) : f('txt', nowStr(), '0 KB', { text: '' });
+      st.sel = new Set([n]);
+      render();
+    }
+    function copySel(mode) {
+      const items = [...st.sel].map(n => { const hit = locate(n); return hit ? { name: n, parent: hit.parent, node: hit.node } : null; }).filter(Boolean);
+      if (!items.length) return;
+      st.clip = { mode, items };
+      Shell.toast(mode === 'cut' ? '剪切' : '复制', `已${mode === 'cut' ? '剪切' : '复制'} ${items.length} 个项目`);
+      renderStatus();
+    }
+    function paste() {
+      const node = resolve(tab().path);
+      if (!st.clip) return;
+      if (!node || !node.children) { Shell.toast('文件资源管理器', '此位置无法粘贴。'); return; }
+      st.sel = new Set();
+      st.clip.items.forEach(it => {
+        const base = st.clip.mode === 'cut' ? it.name : it.name.replace(/(\.[^.]+)?$/, m => ' - 副本' + (m || ''));
+        let n = base, i = 2;
+        while (node.children[n]) n = `${base} (${i++})`;
+        node.children[n] = st.clip.mode === 'cut' ? it.node : JSON.parse(JSON.stringify(it.node));
+        if (st.clip.mode === 'cut' && it.parent && it.parent.children[it.name] === it.node) delete it.parent.children[it.name];
+        st.sel.add(n);
+      });
+      if (st.clip.mode === 'cut') st.clip = null;
+      render();
+    }
 
     w = WM.create({
       appId: 'explorer', title: '文件资源管理器', icon: 'explorer', tabbed: true,
@@ -131,12 +212,19 @@
 
         root.querySelector('.ex-nav').addEventListener('click', e => {
           const b = e.target.closest('[data-nav]');
-          if (!b) return;
+          if (!b || b.disabled) return;
           const t = tab(), a = b.dataset.nav;
           if (a === 'back' && t.hi > 0) { t.hi--; t.path = t.hist[t.hi]; }
           else if (a === 'fwd' && t.hi < t.hist.length - 1) { t.hi++; t.path = t.hist[t.hi]; }
           else if (a === 'up') { if (t.path.length > 1) go(t.path.slice(0, -1)); }
-          else if (a === 'refresh') { st.sel.clear(); }
+          else if (a === 'refresh') {
+            st.sel.clear();
+            render();
+            const l = w.root.querySelector('.ex-list');
+            l.style.opacity = '.35';
+            setTimeout(() => { l.style.opacity = ''; }, 140);
+            return;
+          }
           render();
         });
 
@@ -144,22 +232,43 @@
           const b = e.target.closest('[data-cmd]');
           if (!b) return;
           const c = b.dataset.cmd;
-          const node = resolve(tab().path);
-          if (c === 'new' && node && node.children) {
-            let n = '新建文件夹', i = 2;
-            while (node.children[n]) n = '新建文件夹 ' + (i++);
-            node.children[n] = d({}, '2026/12/04 10:00');
-            st.sel = new Set([n]);
-            render();
-          } else if (c === 'del') {
-            const names = [...st.sel];
-            names.forEach(n => { if (node && node.children) delete node.children[n]; });
-            st.sel.clear();
-            render();
-            Shell.toast('文件资源管理器', `已删除 ${names.length} 个项目`);
+          const r = b.getBoundingClientRect();
+          const copy = t => { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(() => {}); };
+          if (c === 'new') {
+            Shell.contextMenu(r.left, r.bottom + 4, [
+              { icon: 'folder', label: '文件夹', act: () => newItem('folder') },
+              { icon: 'doc', label: '文本文档', act: () => newItem('txt') }
+            ]);
+          } else if (c === 'cut') copySel('cut');
+          else if (c === 'copy') copySel('copy');
+          else if (c === 'paste') paste();
+          else if (c === 'del') {
+            const n = [...st.sel].filter(toTrash).length;
+            st.sel.clear(); render();
+            if (n) Shell.toast('回收站', `已将 ${n} 个项目移入回收站`);
           } else if (c === 'rename' && st.sel.size === 1) { st.editing = [...st.sel][0]; render(); }
-          else if (c === 'sort') { st.sort = st.sort === 'name' ? 'date' : st.sort === 'date' ? 'size' : 'name'; render(); }
-          else if (c === 'view') { st.view = st.view === 'details' ? 'grid' : 'details'; render(); }
+          else if (c === 'share') {
+            const name = [...st.sel][0] || '';
+            copy(`https://onedrive.live.com/?v=1&file=${encodeURIComponent(name)}`);
+            Shell.toast('共享', `已创建“${name}”的共享链接并复制到剪贴板`);
+          } else if (c === 'sort') {
+            Shell.contextMenu(r.left, r.bottom + 4, [
+              { icon: 'sort', label: (st.sort === 'name' ? '✓ ' : '') + '名称', act: () => { st.sort = 'name'; render(); } },
+              { icon: 'clock', label: (st.sort === 'date' ? '✓ ' : '') + '修改日期', act: () => { st.sort = 'date'; render(); } },
+              { icon: 'drive', label: (st.sort === 'size' ? '✓ ' : '') + '大小', act: () => { st.sort = 'size'; render(); } }
+            ]);
+          } else if (c === 'view') {
+            Shell.contextMenu(r.left, r.bottom + 4, [
+              { icon: 'details', label: (st.view === 'details' ? '✓ ' : '') + '详细信息', act: () => { st.view = 'details'; render(); } },
+              { icon: 'grid', label: (st.view === 'grid' ? '✓ ' : '') + '大图标', act: () => { st.view = 'grid'; render(); } }
+            ]);
+          } else if (c === 'more') {
+            Shell.contextMenu(r.right - 220, r.bottom + 4, [
+              { icon: 'copy', label: '复制路径', dis: !st.sel.size, act: () => { const p = tab().path.concat([...st.sel][0]).join('\\'); copy(p); Shell.toast('复制路径', p); } },
+              { icon: 'terminal', label: '在终端中打开', act: () => WM.openApp('terminal') },
+              { icon: 'info', label: '属性', act: () => Shell.toast('属性', pathStr(tab().path)) }
+            ]);
+          }
         });
 
         // 地址栏编辑
@@ -189,6 +298,21 @@
 
         const list = q('.ex-list');
         list.addEventListener('click', e => {
+          const rs = e.target.closest('[data-restore]');
+          if (rs) {
+            const t = TRASH[+rs.dataset.restore];
+            if (t) {
+              if (t.parent && t.node) t.parent.children[t.name] = t.node;
+              else if (t.restore) t.restore();
+              TRASH.splice(TRASH.indexOf(t), 1);
+              Shell.toast('回收站', `已还原“${t.name}”`);
+              render();
+            }
+            return;
+          }
+          const pg = e.target.closest('[data-purge]');
+          if (pg) { TRASH.splice(+pg.dataset.purge, 1); render(); return; }
+          if (e.target.closest('[data-empty]')) { TRASH.length = 0; Shell.toast('回收站', '已清空回收站'); render(); return; }
           const row = e.target.closest('[data-name]');
           if (!row) { st.sel.clear(); updateSelection(); return; }
           const name = row.dataset.name;
@@ -213,17 +337,20 @@
             Shell.contextMenu(e.clientX, e.clientY, [
               { icon: 'folder', label: '打开', act: () => openItem(name) },
               { sep: true },
-              { icon: 'cut', label: '剪切', dis: true },
-              { icon: 'copy', label: '复制', dis: true },
+              { icon: 'cut', label: '剪切', act: () => copySel('cut') },
+              { icon: 'copy', label: '复制', act: () => copySel('copy') },
               { icon: 'pencil', label: '重命名', act: () => { st.editing = name; render(); } },
-              { icon: 'trash', label: '删除', act: () => { if (node && node.children) delete node.children[name]; st.sel.clear(); render(); } },
+              { icon: 'trash', label: '删除', act: () => { if (toTrash(name)) Shell.toast('回收站', `已将“${name}”移入回收站`); st.sel.clear(); render(); } },
               { sep: true },
-              { icon: 'info', label: '属性', act: () => Shell.toast('属性', `${name} · ${TYPE_LABEL[resolve(tab().path).children[name].kind] || '文件夹'}`) }
+              { icon: 'info', label: '属性', act: () => { const hit = locate(name); Shell.toast('属性', `${name} · ${hit ? (TYPE_LABEL[hit.node.type === 'folder' ? 'folder' : hit.node.kind] || '文件') : '项目'}`); } }
             ]);
           } else {
             Shell.contextMenu(e.clientX, e.clientY, [
               { icon: 'refresh', label: '刷新', act: () => render() },
-              { icon: 'plus', label: '新建文件夹', act: () => { if (node && node.children) { node.children['新建文件夹'] = d({}, '2026/12/04 10:00'); render(); } } },
+              { icon: 'paste', label: '粘贴', dis: !st.clip, act: paste },
+              { sep: true },
+              { icon: 'plus', label: '新建文件夹', act: () => newItem('folder') },
+              { icon: 'doc', label: '新建文本文档', act: () => newItem('txt') },
               { sep: true },
               { icon: 'info', label: '属性', act: () => Shell.toast('属性', pathStr(tab().path)) }
             ]);
@@ -252,17 +379,10 @@
       if (!node) return;
       if (node.type === 'drive') { go([name]); return; }
       if (node.type === 'thispc') { if (FS[name]) go([name]); return; }
-      let item = node.children && node.children[name];
-      if (!item) {
-        const pool = node.type === 'home' ? recentFiles() : node.type === 'gallery' ? imageFiles() : [];
-        const hit = pool.find(x => x.name === name);
-        if (hit) item = hit.node;
-      }
-      if (!item) return;
-      if (item.type === 'folder') go(p.concat(name));
-      else if (item.kind === 'txt') Apps.notepad.create({ name, text: item.text || '' });
-      else if (item.kind === 'img') Apps.photos.create({ name, src: item.dataUrl });
-      else Shell.toast('Windows', `没有可用于打开“${name}”的应用。`);
+      const hit = locate(name);
+      if (!hit) return;
+      if (hit.node.type === 'folder') go(p.concat(name));
+      else openEntry(p, name);
     }
 
     function items(node) {
@@ -287,9 +407,9 @@
       const el = w.tabsEl;
       el.innerHTML = st.tabs.map((t, i) => {
         const node = resolve(t.path);
-        const title = t.path.length === 1 && ['home', 'thispc', 'gallery'].includes(t.path[0])
+        const title = t.path.length === 1 && ['home', 'thispc', 'gallery', 'trash'].includes(t.path[0])
           ? pathStr(t.path) : (t.path[t.path.length - 1] || '主页');
-        const ic = node && node.type === 'drive' ? 'drive' : (t.path[0] === 'thispc' ? 'thispc' : 'folder');
+        const ic = node && node.type === 'drive' ? 'drive' : (t.path[0] === 'trash' ? 'recycle' : (t.path[0] === 'thispc' ? 'thispc' : 'folder'));
         return `<div class="wtab ${i === st.active ? 'active' : ''}" data-t="${i}">${Icon.html(ic, 16).replace('<svg', '<svg class="ficon"')}<span class="tt">${esc(title)}</span><span class="x" data-x="${i}">${Icon.glyph('close')}</span></div>`;
       }).join('') + `<button class="wtab-new" data-new="1" data-tip="新建标签页">${Icon.glyph('plus')}</button>`;
       el.onclick = e => {
@@ -310,8 +430,8 @@
     function renderAddress() {
       const p = tab().path, crumbs = w.q('.ex-crumbs');
       const parts = [];
-      if (p.length === 1 && ['home', 'thispc', 'gallery'].includes(p[0])) {
-        parts.push({ label: pathStr(p), path: p, icon: p[0] === 'home' ? 'home' : p[0] === 'gallery' ? 'image' : 'thispc' });
+      if (p.length === 1 && ['home', 'thispc', 'gallery', 'trash'].includes(p[0])) {
+        parts.push({ label: pathStr(p), path: p, icon: p[0] === 'home' ? 'home' : p[0] === 'gallery' ? 'image' : p[0] === 'trash' ? 'recycle' : 'thispc' });
       } else {
         p.forEach((seg, i) => parts.push({ label: seg, path: p.slice(0, i + 1), icon: i === 0 ? 'drive' : (resolve(p.slice(0, i + 1)) && resolve(p.slice(0, i + 1)).type === 'folder' && i === p.length - 1 && false ? 'folder' : null) }));
         if (p[0] === 'OneDrive') parts[0].icon = 'cloud';
@@ -331,7 +451,8 @@
       const row = (label, icon, path, chev) => `<div class="ex-nav-item ${path.join('|') === cur ? 'sel' : ''}" data-path="${path.join('|')}">${chev ? `<span class="tw">${Icon.glyph(chev)}</span>` : '<span class="tw"></span>'}${Icon.html(icon, 16).replace('<svg', '<svg class="ni"')}<span class="nm">${label}</span></div>`;
       let html = row('主页', 'home', ['home'], null) + row('图库', 'image', ['gallery'], null) +
         row('OneDrive - 个人', 'onedrive', ['OneDrive'], 'chevron-down') +
-        row('此电脑', 'thispc', ['thispc'], 'chevron-down');
+        row('此电脑', 'thispc', ['thispc'], 'chevron-down') +
+        row('回收站', 'recycle', ['trash'], null);
       if (p[0] === 'thispc' || (p.length && FS[p[0]] && FS[p[0]].type === 'drive')) {
         Object.keys(FS).filter(k => FS[k].type === 'drive').forEach(k => {
           html += `<div class="ex-nav-item ${p.join('|') === k ? 'sel' : ''}" data-path="${k}" style="padding-left:26px">${Icon.html('drive', 16).replace('<svg', '<svg class="ni"')}<span class="nm">${FS[k].label}</span></div>`;
@@ -352,9 +473,23 @@
         html += `<div class="ex-section">快速访问</div><div class="ex-tiles">${quick.map(([n, pt]) => `<div class="ex-tile" data-name="${n}" data-path="${pt}">${Icon.html('folder', 48)}<div class="tx"><div class="t">${n}</div><div class="s">本地</div></div></div>`).join('')}</div>`;
         html += `<div class="ex-section">最近使用的文件</div>`;
         html += `<div class="ex-head"><div class="h">名称</div><div class="h">修改日期</div><div class="h">类型</div><div class="h">大小</div></div>`;
-        html += recentFiles().map(x => `<div class="ex-row" data-name="${esc(x.name)}">${rowCells(x.name, x.node)}</div>`).join('');
+        const rec = recentFiles().filter(x => !search || x.name.toLowerCase().includes(search));
+        html += rec.map(x => `<div class="ex-row" data-name="${esc(x.name)}">${rowCells(x.name, x.node)}</div>`).join('');
+        if (!rec.length) html += '<div class="ex-empty">没有匹配的项目。</div>';
       } else if (node.type === 'gallery') {
-        html += `<div class="ex-section">图片</div><div class="ex-grid">${imageFiles().map(x => `<div class="ex-grid-item" data-name="${esc(x.name)}">${Icon.html('img', 48)}<span>${esc(x.name)}</span></div>`).join('')}</div>`;
+        const imgs = imageFiles().filter(x => !search || x.name.toLowerCase().includes(search));
+        html += `<div class="ex-section">图片</div>` + (imgs.length
+          ? `<div class="ex-grid">${imgs.map(x => `<div class="ex-grid-item" data-name="${esc(x.name)}">${Icon.html('img', 48)}<span>${esc(x.name)}</span></div>`).join('')}</div>`
+          : '<div class="ex-empty">没有匹配的图片。</div>');
+      } else if (node.type === 'trash') {
+        html += `<div class="ex-section">回收站</div>`;
+        html += TRASH.length
+          ? `<div class="ex-head"><div class="h">名称</div><div class="h">原位置</div><div class="h">类型</div><div class="h">操作</div></div>` +
+            TRASH.map((t, i) => `<div class="ex-row" data-trash="${i}"><div class="c1">${Icon.html(t.icon || 'doc', 16)}<span>${esc(t.name)}</span></div>` +
+              `<div class="c">${esc(t.from || '桌面')}</div><div class="c">${esc(TYPE_LABEL[t.kind] || t.kind || '文件')}</div>` +
+              `<div class="c"><button class="btn" data-restore="${i}">还原</button> <button class="btn" data-purge="${i}">删除</button></div></div>`).join('') +
+            `<div style="padding:12px 16px"><button class="btn" data-empty="1">清空回收站</button></div>`
+          : '<div class="ex-empty">回收站为空。</div>';
       } else if (node.type === 'thispc') {
         html += `<div class="ex-section">设备和驱动器</div><div class="ex-tiles">${Object.entries(FS).filter(([, v]) => v.type === 'drive').map(([k, v]) => {
           const pct = Math.round(v.used / v.total * 100);
@@ -381,18 +516,22 @@
 
       // 重命名输入
       if (st.editing) {
-        const row = list.querySelector(`[data-name="${CSS.escape(st.editing)}"] .c1 span`);
+        const row = list.querySelector(`[data-name="${CSS.escape(st.editing)}"] .c1 span`) || list.querySelector(`[data-name="${CSS.escape(st.editing)}"] span`);
         if (row) {
           const old = st.editing;
           const inp = h(`<input class="rename" value="${esc(old)}">`);
           row.replaceWith(inp);
           inp.focus(); inp.select();
           const done = ok => {
-            if (ok && inp.value && inp.value !== old && node.children) {
-              const v = node.children[old];
-              delete node.children[old];
-              node.children[inp.value] = v;
-              st.sel = new Set([inp.value]);
+            const v = inp.value.trim();
+            const hit = ok && v && v !== old ? locate(old) : null;
+            if (hit) {
+              if (hit.parent.children[v]) Shell.toast('重命名', '同名项目已存在。');
+              else {
+                hit.parent.children[v] = hit.node;
+                delete hit.parent.children[old];
+                st.sel = new Set([v]);
+              }
             }
             st.editing = null; render();
           };
@@ -415,18 +554,25 @@
 
     function renderStatus() {
       const node = resolve(tab().path);
-      const total = node && node.children ? Object.keys(node.children).length : (node && node.type === 'home' ? recentFiles().length : 0);
+      const total = node && node.children ? Object.keys(node.children).length : (node && node.type === 'home' ? recentFiles().length : (node && node.type === 'trash' ? TRASH.length : 0));
       w.q('.ex-status').innerHTML = `<span>${total} 个项目${st.sel.size ? ` · 已选择 ${st.sel.size} 项` : ''}</span><span class="sp"></span>
         <button class="view-btn ${st.view === 'details' ? 'on' : ''}" data-view="details" data-tip="详细信息">${Icon.glyph('details')}</button>
         <button class="view-btn ${st.view === 'grid' ? 'on' : ''}" data-view="grid" data-tip="大图标">${Icon.glyph('grid')}</button>`;
       const hasSel = st.sel.size > 0;
-      w.root.querySelectorAll('[data-cmd="cut"],[data-cmd="copy"],[data-cmd="share"],[data-cmd="del"],[data-cmd="paste"]').forEach(b => b.disabled = !hasSel && b.dataset.cmd !== 'paste');
+      w.root.querySelectorAll('[data-cmd="cut"],[data-cmd="copy"],[data-cmd="share"],[data-cmd="del"]').forEach(b => b.disabled = !hasSel);
+      w.root.querySelector('[data-cmd="paste"]').disabled = !st.clip;
       w.root.querySelector('[data-cmd="rename"]').disabled = st.sel.size !== 1;
     }
 
     function render() {
       renderTabs(); renderAddress(); renderSide(); renderMain(); renderStatus();
       w.title = '文件资源管理器';
+      const t = tab();
+      const nb = w.root.querySelector('[data-nav=back]'), nf = w.root.querySelector('[data-nav=fwd]'), nu = w.root.querySelector('[data-nav=up]');
+      if (nb) nb.disabled = t.hi === 0;
+      if (nf) nf.disabled = t.hi >= t.hist.length - 1;
+      if (nu) nu.disabled = t.path.length <= 1;
+      fsChanged();
     }
 
     w.go = go;
@@ -471,10 +617,125 @@
     update: [['Windows 更新', '上次检查：今天 09:12', 'refresh'], ['传递优化', '已开启', 'download'], ['高级选项', '更新选项、传递优化', 'settings']]
   };
 
+  const SET = {};
+  let ACCENT = ACCENTS[0];
+  function applyAccent(a) {
+    ACCENT = a;
+    const s = document.documentElement.style;
+    s.setProperty('--accent', a.base);
+    s.setProperty('--accent-light1', a.l1);
+    s.setProperty('--accent-light2', a.l2);
+    s.setProperty('--accent-light3', a.l3);
+    s.setProperty('--accent-fill-default', a.l2);
+    s.setProperty('--accent-text', a.l3);
+  }
+
+  /* 详情页：每一行都必须有可操作的控件（开关 / 滑块 / 下拉 / 按钮） */
+  const DETAILS = {
+    display: { title: '显示', parent: 'system', rows: [
+      ['sun', '亮度', '调整屏幕亮度', 'slider', 'brightness', 100, 20, 100],
+      ['moon', '夜间模式', '使用暖色调保护眼睛', 'switch', 'night', false],
+      ['pc', '缩放', '更改文本、应用和其他项目的大小', 'select', 'scale', '100%', ['100%', '125%', '150%']],
+      ['pc', '显示方向', '更改屏幕旋转方向', 'select', 'rotate', '横向', ['横向', '纵向', '横向（翻转）', '纵向（翻转）']],
+      ['image', '高级显示', '1920 × 1080 · 60 Hz · 8 位', 'info']
+    ] },
+    sound: { title: '声音', parent: 'system', rows: [
+      ['volume', '主音量', '调整系统音量', 'slider', 'volume', 62, 0, 100],
+      ['volume-mute', '静音', '关闭所有声音', 'switch', 'mute', false],
+      ['drive', '输出设备', '选择播放声音的设备', 'select', 'outDev', '扬声器 (Realtek)', ['扬声器 (Realtek)', '耳机', '显示器 (HDMI)']],
+      ['mic', '输入设备', '选择录制声音的设备', 'select', 'inDev', '麦克风阵列', ['麦克风阵列', '外接麦克风']],
+      ['bell', '测试声音', '播放测试音', 'button', 'testSound', '播放']
+    ] },
+    notification: { title: '通知', parent: 'system', rows: [
+      ['bell', '来自应用和系统的警报', '获取来自应用和系统的通知', 'switch', 'notifOn', true],
+      ['moon', '请勿打扰', '隐藏通知横幅', 'switch', 'dnd', false],
+      ['bell', '清除所有通知', '清空通知中心', 'button', 'clearNotifs', '清除']
+    ] },
+    power: { title: '电源和电池', parent: 'system', rows: [
+      ['leaf', '节电模式', '延长电池续航', 'switch', 'eco', false],
+      ['sleep', '睡眠超时', '接通电源后多久进入睡眠', 'select', 'sleepAfter', '15 分钟', ['5 分钟', '15 分钟', '30 分钟', '从不']],
+      ['battery', '电池', '92% · 剩余约 6 小时', 'info'],
+      ['sleep', '立即睡眠', '关闭屏幕并进入睡眠状态', 'button', 'sleepNow', '睡眠'],
+      ['power', '立即关机', '关闭电脑', 'button', 'shutdownNow', '关机'],
+      ['refresh', '立即重启', '重新启动电脑', 'button', 'restartNow', '重启']
+    ] },
+    storage: { title: '存储', parent: 'system', rows: [
+      ['drive', '本地磁盘 (C:)', '已用 186 GB / 共 512 GB', 'info'],
+      ['drive', '数据 (D:)', '已用 412 GB / 共 1024 GB', 'info'],
+      ['trash', '临时文件', '清理临时文件以释放空间', 'button', 'cleanTemp', '清理']
+    ] },
+    multitask: { title: '多任务处理', parent: 'system', rows: [
+      ['grid', '贴靠窗口', '拖动窗口到屏幕边缘时自动贴靠', 'switch', 'snap', true],
+      ['apps', '任务视图按钮', '在程序坞显示任务视图按钮', 'switch', 'tvBtn', true],
+      ['pc', 'Alt + Tab', '在打开的窗口之间切换', 'info']
+    ] },
+    remote: { title: '远程桌面', parent: 'system', rows: [
+      ['pc', '启用远程桌面', '允许其他设备连接到此电脑', 'switch', 'rdp', false],
+      ['pc', '电脑名称', 'DESKTOP-WIN11', 'info']
+    ] },
+    background: { title: '背景', parent: 'personalization', custom: 'wp' },
+    colors: { title: '颜色', parent: 'personalization', custom: 'sw' },
+    theme: { title: '主题', parent: 'personalization', rows: [
+      ['image', '当前主题', 'Windows 11 深色 · 极光', 'info'],
+      ['sun', '主题色', '切换主题强调色', 'select', 'accentName', '默认蓝', ACCENTS.map(a => a.name)],
+      ['moon', '深色模式', '应用深色主题', 'switch', 'dark', true]
+    ] },
+    lockscreen: { title: '锁屏界面', parent: 'personalization', rows: [
+      ['lock', '立即锁定', '锁定电脑并显示锁屏界面', 'button', 'lockNow', '锁定'],
+      ['image', '锁屏背景', '与桌面壁纸相同', 'info'],
+      ['clock', '在锁屏界面上显示详细状态', '显示日历与天气信息', 'switch', 'lockDetail', true]
+    ] },
+    taskbar: { title: '任务栏', parent: 'personalization', rows: [
+      ['list', '自动隐藏程序坞', '鼠标移到底部时显示', 'switch', 'dockAuto', false],
+      ['apps', '显示任务视图按钮', '在程序坞显示任务视图按钮', 'switch', 'tvBtn', true],
+      ['settings', '任务管理器', '查看正在运行的应用', 'button', 'openTaskmgr', '打开']
+    ] },
+    fonts: { title: '字体', parent: 'personalization', rows: [
+      ['text', 'Microsoft YaHei UI', '默认界面字体', 'info'],
+      ['text', 'Cascadia Mono', '等宽字体', 'info'],
+      ['text', 'Segoe UI Variable', '西文字体', 'info']
+    ] }
+  };
+  const DETAIL_OPTS = {};
+  Object.keys(DETAILS).forEach(k => (DETAILS[k].rows || []).forEach(r => {
+    if (r[3] === 'select') DETAIL_OPTS[r[4]] = r[6];
+    if (r[3] === 'switch' || r[3] === 'slider' || r[3] === 'select') { if (SET[r[4]] === undefined) SET[r[4]] = r[5]; }
+  }));
+
+  const FX = {
+    brightness: v => { if (window.ShellFx) ShellFx.brightness(v); },
+    night: v => { if (window.ShellFx) ShellFx.night(v); },
+    dockAuto: v => document.body.classList.toggle('dock-auto', v),
+    tvBtn: v => document.body.classList.toggle('no-tv', !v),
+    accentName: v => { const a = ACCENTS.find(x => x.name === v); if (a) applyAccent(a); },
+    cleanTemp: () => { FS['C:'].used = Math.max(120, FS['C:'].used - 12); Shell.toast('存储', '已清理临时文件，释放 12 GB 空间。'); },
+    clearNotifs: () => { if (window.Shell && Shell.clearNotifs) Shell.clearNotifs(); Shell.toast('通知', '已清除所有通知。'); },
+    lockNow: () => Shell.lock(),
+    sleepNow: () => Shell.sleep(),
+    shutdownNow: () => Shell.shutdown(),
+    restartNow: () => Shell.restart(),
+    openTaskmgr: () => WM.openApp('taskmgr'),
+    testSound: () => {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC(), o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = 660;
+        g.gain.setValueAtTime(.15, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + .35);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(); o.stop(ctx.currentTime + .36);
+        setTimeout(() => ctx.close(), 600);
+      } catch (e) { /* 无音频设备时忽略 */ }
+      Shell.toast('声音', '正在播放测试音。');
+    }
+  };
+
   function createSettings(opts) {
     let page = opts.page || 'system';
-    let accent = ACCENTS[0];
+    let detail = null;
     let w;
+    if (DETAILS[opts.page]) { detail = { id: opts.page }; page = DETAILS[opts.page].parent; }
+    else if (!NAV.some(n => n.id === page) && page !== 'about') page = 'system';
 
     w = WM.create({
       appId: 'settings', title: '设置', icon: 'settings', width: 1000, height: 660, minWidth: 640, minHeight: 420,
@@ -489,24 +750,55 @@
       onMount(win, root) {
         w = win;
         w.root = root;
+        const content = root.querySelector('.set-content');
+        const openDetail = (id, rowEl) => {
+          if (id === 'about') { detail = null; page = 'about'; render(); return; }
+          const t = rowEl && rowEl.querySelector('.t'), s = rowEl && rowEl.querySelector('.s');
+          detail = { id, title: t ? t.textContent : id, desc: s ? s.textContent : '' };
+          render();
+        };
         root.querySelector('.set-nav').addEventListener('click', e => {
           const it = e.target.closest('.set-nav-item');
-          if (it) { page = it.dataset.id; render(); }
+          if (it) { page = it.dataset.id; detail = null; render(); }
         });
-        root.querySelector('.set-content').addEventListener('click', e => {
-          const row = e.target.closest('[data-go]');
-          if (row) { page = row.dataset.go; render(); return; }
+        content.addEventListener('click', e => {
+          if (e.target.closest('[data-back]')) { detail = null; render(); return; }
+          const sw = e.target.closest('[data-sw]');
+          if (sw) { const k = sw.dataset.sw; SET[k] = !SET[k]; if (FX[k]) FX[k](SET[k]); render(); return; }
+          const sel = e.target.closest('[data-sel]');
+          if (sel) {
+            const k = sel.dataset.sel, o = DETAIL_OPTS[k] || [];
+            SET[k] = o[(o.indexOf(SET[k]) + 1) % o.length];
+            if (FX[k]) FX[k](SET[k]);
+            render(); return;
+          }
+          const act = e.target.closest('[data-act]');
+          if (act) { if (FX[act.dataset.act]) FX[act.dataset.act](); return; }
+          const go = e.target.closest('[data-go]');
+          if (go) { openDetail(go.dataset.go, go); return; }
           const wp = e.target.closest('.wp-item');
           if (wp) { Wallpaper.apply(wp.dataset.id); render(); return; }
-          const sw = e.target.closest('.swatch');
-          if (sw) { setAccent(ACCENTS[+sw.dataset.i]); render(); }
+          const sc = e.target.closest('.swatch');
+          if (sc) { applyAccent(ACCENTS[+sc.dataset.i]); render(); }
+        });
+        content.addEventListener('input', e => {
+          const r = e.target.closest('[data-rng]');
+          if (!r) return;
+          const k = r.dataset.rng;
+          SET[k] = +r.value;
+          r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
+          const lab = r.parentElement.querySelector('.val');
+          if (lab) lab.textContent = SET[k] + '%';
+          if (FX[k]) FX[k](SET[k]);
         });
         root.querySelector('.set-search input').addEventListener('input', e => {
           const q = e.target.value.trim();
           if (!q) { render(); return; }
-          const hits = NAV.filter(n => n.name.includes(q));
-          root.querySelector('.set-content').innerHTML = `<div class="set-title">搜索结果</div>` +
-            (hits.length ? `<div class="set-group">${hits.map(n => row(n.icon, n.name, '', n.id)).join('')}</div>` : '<div class="set-empty">未找到匹配项。</div>');
+          const navHits = NAV.filter(n => n.name.includes(q));
+          const detHits = Object.keys(DETAILS).filter(k => DETAILS[k].title.includes(q));
+          const hits = navHits.map(n => row(n.icon, n.name, '', n.id)) .concat(detHits.map(k => row('settings', DETAILS[k].title, '设置项', k)));
+          content.innerHTML = `<div class="set-title">搜索结果</div>` +
+            (hits.length ? `<div class="set-group">${hits.join('')}</div>` : '<div class="set-empty">未找到匹配项。</div>');
         });
         render();
       }
@@ -519,35 +811,54 @@
         <div class="ctl">${right || ''}${go ? Icon.glyph('chevron-right') : ''}</div></div>`;
     }
 
-    function setAccent(a) {
-      accent = a;
-      const s = document.documentElement.style;
-      s.setProperty('--accent', a.base);
-      s.setProperty('--accent-light1', a.l1);
-      s.setProperty('--accent-light2', a.l2);
-      s.setProperty('--accent-light3', a.l3);
-      s.setProperty('--accent-fill-default', a.l2);
-      s.setProperty('--accent-text', a.l3);
+    function ctlHtml(r) {
+      const type = r[3], key = r[4];
+      if (type === 'switch') return `<div class="switch ${SET[key] ? 'on' : ''}" data-sw="${key}"></div>`;
+      if (type === 'slider') return `<input type="range" class="w11" min="${r[6]}" max="${r[7]}" value="${SET[key]}" data-rng="${key}"><span class="val">${SET[key]}%</span>`;
+      if (type === 'select') return `<button class="btn" data-sel="${key}">${esc(SET[key])}${Icon.glyph('chevron-down').replace('<svg', '<svg class="chev"')}</button>`;
+      if (type === 'button') return `<button class="btn" data-act="${key}">${esc(r[5])}</button>`;
+      return `<span class="val">${esc(key || '')}</span>`;
+    }
+
+    function detailFor(d) {
+      if (DETAILS[d.id]) return DETAILS[d.id];
+      const key = 'gen_' + d.id;
+      if (SET[key] === undefined) SET[key] = true;
+      return { title: d.title || d.id, rows: [['settings', d.title || d.id, d.desc || '管理此设备的设置', 'switch', key]] };
     }
 
     function render() {
+      const navPage = detail ? (DETAILS[detail.id] ? DETAILS[detail.id].parent : page) : page;
       w.root.querySelector('.set-nav').innerHTML = NAV.map(n =>
-        `<div class="set-nav-item ${n.id === page ? 'sel' : ''}" data-id="${n.id}">${Icon.glyph(n.icon)}<span>${n.name}</span>${n.badge ? `<span class="badge">${n.badge}</span>` : ''}</div>`).join('');
+        `<div class="set-nav-item ${n.id === navPage ? 'sel' : ''}" data-id="${n.id}">${Icon.glyph(n.icon)}<span>${n.name}</span>${n.badge ? `<span class="badge">${n.badge}</span>` : ''}</div>`).join('');
 
       const c = w.root.querySelector('.set-content');
       let html = '';
       const cur = NAV.find(n => n.id === page) || { name: '关于' };
 
-      if (page === 'system') {
+      if (detail) {
+        const d = detailFor(detail);
+        html = `<div class="set-back"><button class="btn" data-back="1">${Icon.glyph('arrow-left')}<span>返回</span></button></div>
+          <div class="set-title">${esc(d.title)}</div>
+          <div class="set-group">${(d.rows || []).map(r => `<div class="set-row">${Icon.glyph(r[0]).replace('<svg', '<svg class="ic"')}
+            <div class="tx"><div class="t">${esc(r[1])}</div>${r[2] ? `<div class="s">${esc(r[2])}</div>` : ''}</div>
+            <div class="ctl">${ctlHtml(r)}</div></div>`).join('')}</div>`;
+        if (d.custom === 'wp') {
+          const curWp = Wallpaper.current().id;
+          html += `<div class="set-group"><div class="wp-grid">${Wallpaper.THEMES.map(t => `<div class="wp-item ${t.id === curWp ? 'sel' : ''}" data-id="${t.id}" data-tip="${t.name}"><canvas data-wp="${t.id}"></canvas></div>`).join('')}</div></div>`;
+        } else if (d.custom === 'sw') {
+          html += `<div class="set-group"><div class="swatches">${ACCENTS.map((a, i) => `<div class="swatch ${a === ACCENT ? 'sel' : ''}" data-i="${i}" data-tip="${a.name}" style="background:${a.base}"></div>`).join('')}</div></div>`;
+        }
+      } else if (page === 'system') {
         html = `<div class="set-title">系统</div>
           <div class="set-group">
-            ${row('pc', '显示', '显示器、亮度、夜间模式、显示配置文件')}
-            ${row('volume', '声音', '音量级别、输出、输入、声音设备')}
+            ${row('pc', '显示', '显示器、亮度、夜间模式、显示配置文件', 'display')}
+            ${row('volume', '声音', '音量级别、输出、输入、声音设备', 'sound')}
             ${row('bell', '通知', '来自应用和系统的警报、请勿打扰', 'notification')}
-            ${row('leaf', '电源和电池', '睡眠、电池使用情况、节电模式')}
-            ${row('drive', '存储', '存储空间、驱动器、配置规则')}
-            ${row('grid', '多任务处理', '贴靠窗口、桌面、任务切换')}
-            ${row('pc', '远程桌面', '远程桌面、远程协助')}
+            ${row('leaf', '电源和电池', '睡眠、电池使用情况、节电模式', 'power')}
+            ${row('drive', '存储', '存储空间、驱动器、配置规则', 'storage')}
+            ${row('grid', '多任务处理', '贴靠窗口、桌面、任务切换', 'multitask')}
+            ${row('pc', '远程桌面', '远程桌面、远程协助', 'remote')}
             ${row('info', '系统信息', '设备规格、重命名电脑、Windows 规格', 'about')}
           </div>`;
       } else if (page === 'about') {
@@ -569,29 +880,23 @@
             <div class="k">体验</div><div>Windows 功能体验包 1000.26100.32.0</div>
           </div></div>`;
       } else if (page === 'personalization') {
-        const curWp = Wallpaper.current().id;
         html = `<div class="set-title">个性化</div>
           <div class="set-group">
-            ${row('image', '背景', '背景图像、颜色、幻灯片放映', null, `<span class="val">${Wallpaper.current().name}</span>`)}
-            <div class="wp-grid">${Wallpaper.THEMES.map(t => `<div class="wp-item ${t.id === curWp ? 'sel' : ''}" data-id="${t.id}" data-tip="${t.name}"><canvas data-wp="${t.id}"></canvas></div>`).join('')}</div>
-          </div>
-          <div class="set-group">
-            ${row('sun', '颜色', '主题色、透明效果、深色模式', null, `<span class="val">深色</span>`)}
-            <div class="swatches">${ACCENTS.map((a, i) => `<div class="swatch ${a === accent ? 'sel' : ''}" data-i="${i}" data-tip="${a.name}" style="background:${a.base}"></div>`).join('')}</div>
-          </div>
-          <div class="set-group">
-            ${row('grid', '主题', '安装、创建、管理')}
-            ${row('lock', '锁屏界面', '锁屏界面应用、背景、动画')}
-            ${row('list', '任务栏', '任务栏行为、系统托盘图标')}
-            ${row('doc', '字体', '安装、管理')}
+            ${row('image', '背景', '背景图像、颜色、幻灯片放映', 'background', `<span class="val">${Wallpaper.current().name}</span>`)}
+            ${row('sun', '颜色', '主题色、透明效果、深色模式', 'colors', `<span class="val">深色 · ${ACCENT.name}</span>`)}
+            ${row('grid', '主题', '安装、创建、管理', 'theme')}
+            ${row('lock', '锁屏界面', '锁屏界面应用、背景、动画', 'lockscreen')}
+            ${row('list', '任务栏', '任务栏行为、系统托盘图标', 'taskbar')}
+            ${row('doc', '字体', '安装、管理', 'fonts')}
           </div>`;
       } else {
         const rows = GENERIC[page] || [];
-        html = `<div class="set-title">${cur.name}</div><div class="set-group">${rows.map(r => row(r[2], r[0], r[1])).join('')}</div>`;
+        html = `<div class="set-title">${cur.name}</div><div class="set-group">${rows.map((r, i) => row(r[2], r[0], r[1], `${page}:${i}`)).join('')}</div>`;
       }
       c.innerHTML = html;
       c.scrollTop = 0;
       c.querySelectorAll('canvas[data-wp]').forEach(cv => Wallpaper.preview(cv, cv.dataset.wp));
+      c.querySelectorAll('input[type=range]').forEach(r => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%'));
     }
 
     return w;
@@ -599,24 +904,88 @@
 
   /* ======================= 记事本 ======================= */
   function createNotepad(opts) {
-    const name = opts.name || '无标题';
+    let name = opts.name || '无标题';
+    let zoom = 100, wrap = true, showStatus = true;
     return WM.create({
       appId: 'notepad', title: `${name} - 记事本`, icon: 'notepad', width: 760, height: 520, minWidth: 360, minHeight: 220,
       content: `<div class="np">
-        <div class="np-menu"><span>文件</span><span>编辑</span><span>查看</span></div>
+        <div class="np-menu"><button data-m="file">文件</button><button data-m="edit">编辑</button><button data-m="view">查看</button></div>
+        <div class="np-save" hidden><span>另存为</span><input class="textbox" value=""><button class="btn accent">保存</button><button class="btn" data-cancel="1">取消</button></div>
         <textarea class="np-editor" spellcheck="false"></textarea>
-        <div class="np-status"><span class="pos">第 1 行，第 1 列</span><span>100%</span><span>Windows (CRLF)</span><span>UTF-8</span></div>
+        <div class="np-status"><span class="pos">第 1 行，第 1 列</span><span class="zoom">100%</span><span>Windows (CRLF)</span><span>UTF-8</span></div>
       </div>`,
       onMount(w, root) {
-        const ta = root.querySelector('.np-editor'), pos = root.querySelector('.pos');
-        ta.value = opts.text || '';
+        const ta = root.querySelector('.np-editor'), pos = root.querySelector('.pos'), zoomEl = root.querySelector('.zoom');
+        const bar = root.querySelector('.np-save'), st = root.querySelector('.np-status');
         const upd = () => {
           const v = ta.value.slice(0, ta.selectionStart).split('\n');
           pos.textContent = `第 ${v.length} 行，第 ${v[v.length - 1].length + 1} 列`;
         };
+        const setZoom = z => { zoom = Math.max(50, Math.min(400, z)); ta.style.fontSize = (14 * zoom / 100) + 'px'; zoomEl.textContent = zoom + '%'; };
+        const insert = t => { ta.setRangeText(t, ta.selectionStart, ta.selectionEnd, 'end'); upd(); ta.focus(); };
+        const save = asName => {
+          const nm = asName || name;
+          userDir().children['文档'].children[nm] = f('txt', nowStr(), Math.max(1, Math.round(ta.value.length / 1024)) + ' KB', { text: ta.value });
+          name = nm;
+          w.titleEl.textContent = `${nm} - 记事本`;
+          bar.hidden = true;
+          Shell.toast('记事本', `已保存到 文档\\${nm}`);
+          ta.focus();
+        };
+        ta.value = opts.text || '';
         ta.addEventListener('input', upd);
         ta.addEventListener('keyup', upd);
         ta.addEventListener('click', upd);
+        ta.addEventListener('keydown', e => {
+          const k = e.key.toLowerCase();
+          if (e.ctrlKey && k === 's') { e.preventDefault(); save(); }
+          else if (e.ctrlKey && k === 'n') { e.preventDefault(); Apps.notepad.create({ name: '无标题' }); }
+          else if (e.key === 'F5') { e.preventDefault(); insert(nowStr()); }
+          else if (e.ctrlKey && (e.key === '+' || e.key === '=')) { e.preventDefault(); setZoom(zoom + 10); }
+          else if (e.ctrlKey && e.key === '-') { e.preventDefault(); setZoom(zoom - 10); }
+        });
+        root.querySelector('.np-menu').addEventListener('click', e => {
+          const b = e.target.closest('[data-m]');
+          if (!b) return;
+          const r = b.getBoundingClientRect();
+          const M = {
+            file: [
+              { icon: 'plus', label: '新建', kbd: 'Ctrl+N', act: () => Apps.notepad.create({ name: '无标题' }) },
+              { icon: 'folder', label: '打开…', kbd: 'Ctrl+O', act: () => WM.openApp('explorer', { path: ['C:', '用户', USER, '文档'] }) },
+              { icon: 'save', label: '保存', kbd: 'Ctrl+S', act: () => save() },
+              { icon: 'save', label: '另存为…', act: () => { bar.hidden = false; const i = bar.querySelector('input'); i.value = name; i.focus(); i.select(); } },
+              { sep: true },
+              { icon: 'close', label: '退出', act: () => WM.close(w) }
+            ],
+            edit: [
+              { icon: 'undo', label: '撤销', kbd: 'Ctrl+Z', act: () => { ta.focus(); document.execCommand('undo'); } },
+              { icon: 'cut', label: '剪切', kbd: 'Ctrl+X', act: () => { ta.focus(); document.execCommand('cut'); } },
+              { icon: 'copy', label: '复制', kbd: 'Ctrl+C', act: () => { ta.focus(); document.execCommand('copy'); } },
+              { icon: 'paste', label: '粘贴', kbd: 'Ctrl+V', act: () => { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(insert, () => Shell.toast('记事本', '浏览器不允许读取剪贴板，请使用 Ctrl+V。')); else Shell.toast('记事本', '请使用 Ctrl+V 粘贴。'); } },
+              { icon: 'all', label: '全选', kbd: 'Ctrl+A', act: () => { ta.focus(); ta.select(); } },
+              { sep: true },
+              { icon: 'clock', label: '时间/日期', kbd: 'F5', act: () => insert(nowStr()) }
+            ],
+            view: [
+              { icon: 'zoom-in', label: '放大', kbd: 'Ctrl++', act: () => setZoom(zoom + 10) },
+              { icon: 'zoom-out', label: '缩小', kbd: 'Ctrl+-', act: () => setZoom(zoom - 10) },
+              { icon: 'refresh', label: '重置缩放', act: () => setZoom(100) },
+              { sep: true },
+              { icon: 'list', label: (wrap ? '✓ ' : '') + '自动换行', act: () => { wrap = !wrap; ta.wrap = wrap ? 'soft' : 'off'; } },
+              { icon: 'details', label: (showStatus ? '✓ ' : '') + '状态栏', act: () => { showStatus = !showStatus; st.hidden = !showStatus; } }
+            ]
+          };
+          Shell.contextMenu(r.left, r.bottom + 2, M[b.dataset.m]);
+        });
+        bar.addEventListener('click', e => {
+          if (e.target.closest('[data-cancel]')) { bar.hidden = true; ta.focus(); return; }
+          if (e.target.closest('.btn.accent')) { const v = bar.querySelector('input').value.trim(); if (v) save(v); }
+        });
+        bar.querySelector('input').addEventListener('keydown', e => {
+          if (e.key === 'Enter') { const v = e.target.value.trim(); if (v) save(v); }
+          if (e.key === 'Escape') { bar.hidden = true; ta.focus(); }
+        });
+        upd();
         setTimeout(() => ta.focus(), 50);
       }
     });
@@ -628,42 +997,72 @@
       appId: 'terminal', title: '终端', icon: 'terminal', tabbed: true, width: 820, height: 500, minWidth: 420, minHeight: 240,
       content: `<div class="wt"><div class="wt-scroll"><div class="wt-out"></div><div class="wt-in"><span class="ps"></span><input spellcheck="false" autocomplete="off"></div></div></div>`,
       onMount(w, root) {
-        w.tabsEl.innerHTML = `<div class="wtab active">${Icon.html('terminal', 16).replace('<svg', '<svg class="ficon"')}<span class="tt">Windows PowerShell</span><span class="x">${Icon.glyph('close')}</span></div><button class="wtab-new">${Icon.glyph('plus')}</button>`;
-        const box = root.querySelector('.wt-scroll'), out = root.querySelector('.wt-out'), ps = root.querySelector('.ps'), inp = root.querySelector('input');
-        const cwd = ['C:', 'Users', USER];
-        const prompt = () => `PS ${cwd.join('\\')}> `;
-        const print = (t, cls) => { const d = document.createElement('div'); d.className = 'wt-line' + (cls ? ' ' + cls : ''); d.textContent = t; out.appendChild(d); box.scrollTop = box.scrollHeight; };
+        const box = root.querySelector('.wt-scroll'), out = root.querySelector('.wt-out');
+        const ps = root.querySelector('.ps'), inp = root.querySelector('input');
+        const sessions = [];
+        let cur = 0;
+        const S = () => sessions[cur];
+        const prompt = () => `PS ${S().cwd.join('\\')}> `;
+        const draw = l => { const d = document.createElement('div'); d.className = 'wt-line' + (l.c ? ' ' + l.c : ''); d.textContent = l.t; out.appendChild(d); };
+        const renderOut = () => { out.textContent = ''; S().lines.forEach(draw); box.scrollTop = box.scrollHeight; };
+        const print = (t, c) => { S().lines.push({ t, c }); draw({ t, c }); box.scrollTop = box.scrollHeight; };
         const banner = () => {
-          print('Windows PowerShell');
-          print('版权所有 (C) Microsoft Corporation。保留所有权利。\n');
-          print('安装最新的 PowerShell，了解新功能和改进！https://aka.ms/PSWindows\n');
+          print('Windows PowerShell', 'ok');
+          print('版权所有 (C) Microsoft Corporation。保留所有权利。');
+          print('安装最新的 PowerShell，了解新功能和改进！https://aka.ms/PSWindows');
         };
-        banner();
-        const sync = () => { ps.textContent = prompt(); };
-        sync();
+        const renderTabs = () => {
+          w.tabsEl.innerHTML = sessions.map((s, i) =>
+            `<div class="wtab ${i === cur ? 'active' : ''}" data-t="${i}">${Icon.html('terminal', 16).replace('<svg', '<svg class="ficon"')}<span class="tt">${i === 0 ? 'Windows PowerShell' : 'PowerShell ' + (i + 1)}</span><span class="x" data-x="${i}">${Icon.glyph('close')}</span></div>`).join('') +
+            `<button class="wtab-new" data-new="1" data-tip="新建标签页">${Icon.glyph('plus')}</button>`;
+        };
+        const sync = () => { renderTabs(); renderOut(); ps.textContent = prompt(); inp.value = ''; inp.focus(); };
+        const addSession = () => { sessions.push({ cwd: ['C:', '用户', USER], lines: [], hist: [], hi: 0 }); cur = sessions.length - 1; };
 
+        const ALIAS = { calc: 'calculator', msedge: 'edge', explorer: 'explorer', mspaint: 'paint', notepad: 'notepad', taskmgr: 'taskmgr', code: 'code' };
         const CMDS = {
-          help: () => { print('可用命令：help  dir  cd  cls  echo  ver  whoami  date  ipconfig  start <应用>'); },
+          help: () => print('可用命令：help  dir  cd  cls  echo  type  mkdir  del  ver  whoami  date  ipconfig  color  start <应用>'),
           dir: () => {
-            print('    目录: ' + cwd.join('\\') + '\n');
-            const node = resolve(cwd);
-            const list = node && node.children ? Object.keys(node.children) : [];
-            list.forEach(n => print((node.children[n].type === 'folder' ? '<DIR>          ' : '               ') + n));
+            const node = resolve(S().cwd);
+            if (!node || !node.children) { print('路径不可用。', 'err'); return; }
+            print('    目录: ' + S().cwd.join('\\') + '\n');
+            Object.entries(node.children).forEach(([n, v]) => print((v.type === 'folder' ? '<DIR>          ' : '               ') + n));
             print('');
           },
           cd: a => {
-            if (!a || a === '~') { cwd.length = 3; return; }
+            const cwd = S().cwd;
+            if (!a || a === '~') { cwd.length = 3; cwd[1] = '用户'; return; }
             if (a === '..') { if (cwd.length > 1) cwd.pop(); return; }
             const node = resolve(cwd.concat(a));
             if (node && node.children) cwd.push(a);
-            else print(`cd : 找不到路径“${a}”，因为该路径不存在。`);
+            else print(`cd : 找不到路径“${a}”，因为该路径不存在。`, 'err');
           },
-          cls: () => { out.innerHTML = ''; },
-          clear: () => { out.innerHTML = ''; },
+          cls: () => { S().lines.length = 0; out.textContent = ''; },
+          clear: () => { S().lines.length = 0; out.textContent = ''; },
           echo: a => print(a || ''),
+          type: a => {
+            const node = resolve(S().cwd);
+            const it = node && node.children && node.children[a];
+            if (!it) { print(`type : 找不到文件“${a}”。`, 'err'); return; }
+            print(it.text || `[二进制文件 ${it.size || ''}]`);
+          },
+          mkdir: a => {
+            const node = resolve(S().cwd);
+            if (!node || !node.children) { print('无法在此位置创建目录。', 'err'); return; }
+            node.children[a] = d({}, nowStr());
+            fsChanged();
+            print(`已创建目录 ${a}`, 'ok');
+          },
+          del: a => {
+            const node = resolve(S().cwd);
+            if (!node || !node.children || !node.children[a]) { print(`del : 找不到文件“${a}”。`, 'err'); return; }
+            delete node.children[a];
+            fsChanged();
+            print(`已删除 ${a}`, 'ok');
+          },
           ver: () => print('Microsoft Windows [版本 10.0.26100.2033]'),
           whoami: () => print('desktop-win11\\' + USER.toLowerCase()),
-          date: () => print(new Date().toLocaleString('zh-CN', { dateStyle: 'full', timeStyle: 'medium' })),
+          date: () => print(nowStr()),
           ipconfig: () => {
             print('Windows IP 配置\n');
             print('无线局域网适配器 WLAN:\n');
@@ -671,29 +1070,53 @@
             print('   子网掩码  . . . . . . . . . . . . : 255.255.255.0');
             print('   默认网关. . . . . . . . . . . . . : 192.168.1.1\n');
           },
+          color: () => { out.style.color = out.style.color ? '' : '#9cdcfe'; print('已切换控制台配色。', 'ok'); },
           start: a => {
-            const k = (a || '').toLowerCase();
-            const alias = { calc: 'calculator', msedge: 'edge', explorer: 'explorer' };
-            const id = alias[k] || k;
-            if (window.Apps && window.Apps[id]) WM.openApp(id);
-            else print('无法启动“' + (a || '') + '”。');
+            const k = (a || '').toLowerCase().replace(/\.exe$/, '');
+            const id = ALIAS[k] || k;
+            if (window.Apps && window.Apps[id]) { WM.openApp(id); print(`正在启动 ${a}…`, 'ok'); }
+            else print(`start : 无法启动“${a || ''}”。`, 'err');
           }
         };
 
-        inp.addEventListener('keydown', e => {
-          if (e.key !== 'Enter') return;
-          const line = inp.value;
-          print(prompt() + line);
-          inp.value = '';
-          const [cmd, ...rest] = line.trim().split(/\s+/);
-          const arg = rest.join(' ');
-          if (cmd) {
-            if (CMDS[cmd.toLowerCase()]) CMDS[cmd.toLowerCase()](arg);
-            else print(`${cmd} : 无法将“${cmd}”项识别为 cmdlet、函数、脚本文件或可执行程序的名称。`);
+        w.tabsEl.onclick = e => {
+          const x = e.target.closest('[data-x]');
+          if (x) {
+            const i = +x.dataset.x;
+            if (sessions.length === 1) { WM.close(w); return; }
+            sessions.splice(i, 1);
+            cur = Math.max(0, Math.min(cur, sessions.length - 1));
+            sync(); return;
           }
-          sync();
+          const t = e.target.closest('[data-t]');
+          if (t) { cur = +t.dataset.t; sync(); return; }
+          if (e.target.closest('[data-new]')) { addSession(); banner(); sync(); }
+        };
+
+        inp.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            const line = inp.value.trim();
+            print(prompt() + inp.value);
+            inp.value = '';
+            if (!line) return;
+            S().hist.push(line); S().hi = S().hist.length;
+            const [cmd, ...rest] = line.split(/\s+/), arg = rest.join(' ');
+            if (CMDS[cmd.toLowerCase()]) CMDS[cmd.toLowerCase()](arg);
+            else print(`${cmd} : 无法将“${cmd}”项识别为 cmdlet、函数、脚本文件或可执行程序的名称。`, 'err');
+            ps.textContent = prompt();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (S().hi > 0) { S().hi--; inp.value = S().hist[S().hi] || ''; }
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (S().hi < S().hist.length) { S().hi++; inp.value = S().hist[S().hi] || ''; }
+            else inp.value = '';
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+          }
         });
         box.addEventListener('click', () => inp.focus());
+        addSession(); banner(); sync();
         setTimeout(() => inp.focus(), 60);
       }
     });
@@ -702,15 +1125,20 @@
   /* ======================= 计算器 ======================= */
   function createCalculator() {
     return WM.create({
-      appId: 'calculator', title: '计算器', icon: 'calculator', width: 340, height: 520, minWidth: 300, minHeight: 420,
+      appId: 'calculator', title: '计算器', icon: 'calculator', width: 360, height: 520, minWidth: 320, minHeight: 440,
       content: `<div class="calc">
-        <div class="calc-head">${Icon.glyph('list')}<span>标准</span></div>
+        <div class="calc-head">
+          <button class="calc-mode" data-mode="1" data-tip="选择计算器模式">${Icon.glyph('list')}<span class="calc-mode-name">标准</span>${Icon.glyph('chevron-down')}</button>
+          <span style="flex:1"></span>
+          <button class="calc-mode" data-hist="1" data-tip="历史记录">${Icon.glyph('clock')}</button>
+        </div>
         <div class="calc-disp"><div class="calc-expr"></div><div class="calc-res">0</div></div>
+        <div class="calc-hist" hidden></div>
         <div class="calc-grid"></div>
       </div>`,
       onMount(w, root) {
-        const exprEl = root.querySelector('.calc-expr'), resEl = root.querySelector('.calc-res'), grid = root.querySelector('.calc-grid');
-        let cur = '0', prev = null, op = null, reset = false, expr = '';
+        const q = s => root.querySelector(s);
+        const grid = q('.calc-grid'), resEl = q('.calc-res'), exprEl = q('.calc-expr'), histEl = q('.calc-hist');
         const KEYS = [
           ['%', 'op'], ['CE', 'op'], ['C', 'op'], ['⌫', 'op'],
           ['1/x', 'op'], ['x²', 'op'], ['√x', 'op'], ['÷', 'op'],
@@ -719,126 +1147,340 @@
           ['1'], ['2'], ['3'], ['+', 'op'],
           ['±'], ['0'], ['.'], ['=', 'eq']
         ];
-        grid.innerHTML = KEYS.map(([k, c]) => `<button class="calc-key ${c || ''}" data-k="${k}">${k === '⌫' ? Icon.glyph('back') : k}</button>`).join('');
-        const show = () => { resEl.textContent = cur; exprEl.textContent = expr; };
-        const num = () => parseFloat(cur.replace(/,/g, ''));
-        const calc = (a, b, o) => ({ '+': a + b, '−': a - b, '×': a * b, '÷': b === 0 ? NaN : a / b }[o]);
+        const SCI = [['sin', 'op'], ['cos', 'op'], ['tan', 'op'], ['ln', 'op'], ['log', 'op'], ['xʸ', 'op'], ['π', 'op'], ['e', 'op']];
+        let cur = '0', prev = null, op = null, reset = true, expr = '', sci = false;
+        const hist = [];
+        const num = () => parseFloat(cur) || 0;
         const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(12)) : '除数不能为零');
-        grid.addEventListener('click', e => {
-          const b = e.target.closest('.calc-key');
-          if (!b) return;
-          const k = b.dataset.k;
-          if (/^[0-9]$/.test(k)) {
-            cur = (reset || cur === '0') ? k : (cur.length < 16 ? cur + k : cur);
-            reset = false;
-          } else if (k === '.') { if (!cur.includes('.')) cur += '.'; }
-          else if (k === 'C') { cur = '0'; prev = null; op = null; expr = ''; }
-          else if (k === 'CE') { cur = '0'; }
-          else if (k === '⌫') { cur = cur.length > 1 ? cur.slice(0, -1) : '0'; }
+        const calc = (a, b, o) => (o === 'xʸ' ? Math.pow(a, b) : ({ '+': a + b, '−': a - b, '×': a * b, '÷': b === 0 ? NaN : a / b }[o]));
+        const show = () => { resEl.textContent = cur; exprEl.textContent = expr; };
+        const renderGrid = () => {
+          const keys = sci ? SCI.concat(KEYS) : KEYS;
+          grid.innerHTML = keys.map(([k, c]) => `<button class="calc-key ${c || ''}" data-k="${k}">${k === '⌫' ? Icon.glyph('back') : k}</button>`).join('');
+        };
+        const renderHist = () => {
+          histEl.innerHTML = hist.length ? hist.map((t, i) => `<div class="calc-hist-item" data-h="${i}">${esc(t)}</div>`).join('') : '<div class="calc-hist-empty">尚无历史记录</div>';
+        };
+        const press = k => {
+          if (/^[0-9]$/.test(k)) { cur = (reset || cur === '0') ? k : (cur.length < 16 ? cur + k : cur); reset = false; }
+          else if (k === '.') { if (reset) { cur = '0.'; reset = false; } else if (!cur.includes('.')) cur += '.'; }
+          else if (k === 'C') { cur = '0'; prev = null; op = null; expr = ''; reset = true; }
+          else if (k === 'CE') { cur = '0'; reset = true; }
+          else if (k === '⌫') { if (!reset) cur = cur.length > 1 ? cur.slice(0, -1) : '0'; }
           else if (k === '±') { cur = String(-num()); }
-          else if (k === '%') { cur = String(num() / 100); }
-          else if (k === '1/x') { cur = fmt(1 / num()); }
-          else if (k === 'x²') { cur = fmt(num() ** 2); }
-          else if (k === '√x') { cur = fmt(Math.sqrt(num())); }
-          else if (['+', '−', '×', '÷'].includes(k)) {
-            if (prev != null && op && !reset) { cur = fmt(calc(prev, num(), op)); }
-            prev = num(); op = k; reset = true;
-            expr = `${prev} ${k}`;
+          else if (k === '%') { cur = fmt(num() / 100); reset = true; }
+          else if (k === '1/x') { cur = fmt(1 / num()); reset = true; }
+          else if (k === 'x²') { cur = fmt(num() ** 2); reset = true; }
+          else if (k === '√x') { cur = fmt(Math.sqrt(num())); reset = true; }
+          else if (k === 'π') { cur = fmt(Math.PI); reset = false; }
+          else if (k === 'e') { cur = fmt(Math.E); reset = false; }
+          else if (k === 'sin' || k === 'cos' || k === 'tan') { const r = num() * Math.PI / 180; cur = fmt(k === 'sin' ? Math.sin(r) : k === 'cos' ? Math.cos(r) : Math.tan(r)); reset = true; }
+          else if (k === 'ln') { cur = fmt(Math.log(num())); reset = true; }
+          else if (k === 'log') { cur = fmt(Math.log10(num())); reset = true; }
+          else if (['+', '−', '×', '÷', 'xʸ'].includes(k)) {
+            if (prev != null && op && !reset) cur = fmt(calc(prev, num(), op));
+            prev = num(); op = k; expr = `${fmt(prev)} ${k}`; reset = true;
           } else if (k === '=') {
-            if (op && prev != null) { expr = `${prev} ${op} ${cur} =`; cur = fmt(calc(prev, num(), op)); prev = null; op = null; reset = true; }
+            if (op != null && prev != null) {
+              const a = prev, b = num(), o = op;
+              cur = fmt(calc(a, b, o));
+              expr = `${fmt(a)} ${o} ${fmt(b)} =`;
+              hist.unshift(`${fmt(a)} ${o} ${fmt(b)} = ${cur}`);
+              hist.length = Math.min(hist.length, 12);
+              prev = null; op = null; reset = true;
+              renderHist();
+            }
           }
           show();
+        };
+        grid.addEventListener('click', e => { const b = e.target.closest('.calc-key'); if (b) press(b.dataset.k); });
+        histEl.addEventListener('click', e => {
+          const it = e.target.closest('[data-h]');
+          if (!it) return;
+          cur = hist[+it.dataset.h].split('= ')[1] || '0';
+          reset = true; show();
         });
+        q('[data-mode]').addEventListener('click', e => {
+          const r = e.currentTarget.getBoundingClientRect();
+          Shell.contextMenu(r.left, r.bottom + 4, [
+            { icon: 'calculator', label: (sci ? '' : '✓ ') + '标准', act: () => { sci = false; q('.calc-mode-name').textContent = '标准'; renderGrid(); } },
+            { icon: 'grid', label: (sci ? '✓ ' : '') + '科学', act: () => { sci = true; q('.calc-mode-name').textContent = '科学'; renderGrid(); } }
+          ]);
+        });
+        q('[data-hist]').addEventListener('click', () => { histEl.hidden = !histEl.hidden; renderHist(); });
+        const onKey = e => {
+          if (!WM.get(w.id) || WM.active() !== w) return;
+          const k = e.key;
+          if (/^[0-9]$/.test(k)) press(k);
+          else if (k === '.') press('.');
+          else if (k === '+') press('+');
+          else if (k === '-') press('−');
+          else if (k === '*') press('×');
+          else if (k === '/') { e.preventDefault(); press('÷'); }
+          else if (k === 'Enter' || k === '=') { e.preventDefault(); press('='); }
+          else if (k === 'Backspace') press('⌫');
+          else if (k === 'Escape') press('C');
+          else if (k === '%') press('%');
+        };
+        addEventListener('keydown', onKey);
+        w.onClose = () => removeEventListener('keydown', onKey);
+        renderGrid(); show();
       }
     });
   }
 
   /* ======================= 浏览器 ======================= */
-  function createEdge() {
-    return WM.create({
-      appId: 'edge', title: 'Microsoft Edge', icon: 'edge', tabbed: true, width: 1080, height: 680, minWidth: 560, minHeight: 360,
+  function createEdge(opts) {
+    const LINKS = [
+      { name: 'Microsoft', color: '#0078d4', icon: 'windows-color', q: 'Microsoft 官网' },
+      { name: '必应', color: '#038387', icon: 'search', q: '必应搜索' },
+      { name: 'GitHub', color: '#333840', icon: 'code', q: 'GitHub 开源代码托管' },
+      { name: 'Office', color: '#d83b01', icon: 'doc', q: 'Microsoft Office 在线办公' },
+      { name: 'Outlook', color: '#0078d4', icon: 'mail', q: 'Outlook 邮箱' },
+      { name: 'OneDrive', color: '#0078d4', icon: 'onedrive', q: 'OneDrive 云存储' },
+      { name: '天气', color: '#8764b8', icon: 'weather', q: '天气' },
+      { name: '新闻', color: '#c30052', icon: 'globe', q: '今日新闻' }
+    ];
+    const w = WM.create({
+      appId: 'edge', title: 'Microsoft Edge', icon: 'edge', tabbed: true, width: 1040, height: 680, minWidth: 520, minHeight: 360,
       content: `<div class="edge">
         <div class="edge-bar">
-          <button class="icon-btn" data-tip="后退">${Icon.glyph('arrow-left')}</button>
-          <button class="icon-btn" data-tip="前进">${Icon.glyph('arrow-right')}</button>
-          <button class="icon-btn" data-tip="刷新">${Icon.glyph('refresh')}</button>
-          <button class="icon-btn" data-tip="主页">${Icon.glyph('home')}</button>
-          <div class="edge-url">${Icon.glyph('lock')}<input placeholder="搜索或输入 Web 地址"></div>
-          <button class="icon-btn" data-tip="收藏夹">${Icon.glyph('star')}</button>
-          <button class="icon-btn" data-tip="扩展">${Icon.glyph('apps')}</button>
-          <button class="icon-btn" data-tip="个人资料">${Icon.glyph('user')}</button>
-          <button class="icon-btn" data-tip="设置及其他">${Icon.glyph('more')}</button>
+          <button class="icon-btn" data-a="back" data-tip="后退">${Icon.glyph('arrow-left')}</button>
+          <button class="icon-btn" data-a="fwd" data-tip="前进">${Icon.glyph('arrow-right')}</button>
+          <button class="icon-btn" data-a="reload" data-tip="刷新">${Icon.glyph('refresh')}</button>
+          <button class="icon-btn" data-a="home" data-tip="主页">${Icon.glyph('home')}</button>
+          <div class="edge-url">${Icon.glyph('lock')}<input placeholder="搜索或输入网址"></div>
+          <button class="icon-btn" data-a="star" data-tip="添加到收藏夹">${Icon.glyph('star')}</button>
+          <button class="icon-btn" data-a="ext" data-tip="扩展">${Icon.glyph('apps')}</button>
+          <button class="icon-btn" data-a="profile" data-tip="个人资料">${Icon.glyph('user')}</button>
+          <button class="icon-btn" data-a="more" data-tip="设置及其他">${Icon.glyph('more')}</button>
         </div>
+        <div class="edge-bm"></div>
         <div class="edge-page"></div>
       </div>`,
       onMount(w, root) {
-        w.tabsEl.innerHTML = `<div class="wtab active">${Icon.html('edge', 16).replace('<svg', '<svg class="ficon"')}<span class="tt">新标签页</span><span class="x">${Icon.glyph('close')}</span></div><button class="wtab-new">${Icon.glyph('plus')}</button>`;
-        const page = root.querySelector('.edge-page'), url = root.querySelector('.edge-url input');
-        const LINKS = [['GitHub', '#24292f', 'code'], ['Microsoft', '#0067b8', 'windows'], ['新闻', '#c30052', 'globe'], ['视频', '#7c4dff', 'play'], ['地图', '#107c10', 'map'], ['邮箱', '#0078d4', 'mail'], ['日历', '#d94b4b', 'calendar'], ['云盘', '#038387', 'cloud']];
-        const newTab = () => {
-          url.value = '';
-          page.innerHTML = `<div class="edge-newtab">
-            <div class="edge-logo">Microsoft <b>Edge</b></div>
-            <div class="edge-search">${Icon.glyph('search')}<input placeholder="搜索 Web"></div>
-            <div class="edge-links">${LINKS.map(l => `<div class="edge-link"><div class="ic" style="background:${l[1]}">${Icon.glyph(l[2])}</div><span>${l[0]}</span></div>`).join('')}</div>
-          </div>`;
-          const s = page.querySelector('.edge-search input');
-          s.addEventListener('keydown', e => { if (e.key === 'Enter' && s.value.trim()) search(s.value.trim()); });
-          page.querySelector('.edge-links').addEventListener('click', e => {
-            const it = e.target.closest('.edge-link');
-            if (it) search(it.textContent);
-          });
+        const page = root.querySelector('.edge-page'), urlInp = root.querySelector('.edge-url input'), bm = root.querySelector('.edge-bm');
+        const tabs = [];
+        const marks = ['Microsoft 官网', 'GitHub 开源代码托管'];
+        let cur = 0;
+        const T = () => tabs[cur];
+        const results = q => [
+          { t: `${q} - 官方文档`, u: `https://docs.example.com/${encodeURIComponent(q)}`, d: `${q} 的完整说明、常见问题与使用指南。` },
+          { t: `${q} 教程与入门`, u: `https://learn.example.com/${encodeURIComponent(q)}`, d: `从零开始了解 ${q}，包含示例与最佳实践。` },
+          { t: `${q} 是什么？`, u: `https://baike.example.com/${encodeURIComponent(q)}`, d: `百科条目：${q} 的定义、背景与发展历程。` },
+          { t: `${q} 最新动态`, u: `https://news.example.com/${encodeURIComponent(q)}`, d: `与 ${q} 相关的最新资讯、版本更新与社区讨论。` }
+        ];
+        const titleOf = e => e.type === 'newtab' ? '新标签页' : e.type === 'search' ? `${e.q} - 搜索` : e.title;
+        const urlOf = e => e.type === 'newtab' ? '' : e.type === 'search' ? `https://www.bing.com/search?q=${encodeURIComponent(e.q)}` : e.url;
+        const renderTabs = () => {
+          w.tabsEl.innerHTML = tabs.map((t, i) =>
+            `<div class="wtab ${i === cur ? 'active' : ''}" data-t="${i}">${Icon.html('edge', 16).replace('<svg', '<svg class="ficon"')}<span class="tt">${esc(titleOf(t.stack[t.hi]))}</span><span class="x" data-x="${i}">${Icon.glyph('close')}</span></div>`).join('') +
+            `<button class="wtab-new" data-new="1" data-tip="新建标签页">${Icon.glyph('plus')}</button>`;
         };
-        const search = q => {
-          url.value = 'https://www.bing.com/search?q=' + encodeURIComponent(q);
-          w.tabsEl.querySelector('.tt').textContent = q + ' - 必应';
-          page.innerHTML = `<div class="edge-results">
-            <div class="q">${esc(q)}</div><div class="cnt">约 128,000 条结果（0.42 秒）</div>
-            ${[1, 2, 3, 4].map(i => `<div class="edge-res"><div class="u">https://www.example.com/${i}</div><div class="ti">${esc(q)} — 相关结果 ${i}</div><div class="de">这是与“${esc(q)}”相关的演示搜索结果。网页版复刻中的浏览器无法加载真实站点，此处仅呈现 Edge 的界面布局与排版样式。</div></div>`).join('')}
-          </div>`;
+        const renderBm = () => {
+          bm.innerHTML = marks.length
+            ? marks.map(m => `<button class="edge-bm-item" data-bm="${esc(m)}">${Icon.glyph('star')}<span>${esc(m)}</span></button>`).join('')
+            : '<span class="edge-bm-empty">暂无收藏夹</span>';
         };
-        url.addEventListener('keydown', e => { if (e.key === 'Enter' && url.value.trim()) search(url.value.trim()); });
-        root.querySelector('.edge-bar').addEventListener('click', e => { if (e.target.closest('[data-tip="主页"]')) newTab(); });
-        newTab();
+        const render = () => {
+          const e = T().stack[T().hi];
+          urlInp.value = urlOf(e);
+          renderTabs(); renderBm();
+          const tb = T();
+          const bb = root.querySelector('.edge-bar [data-a=back]'), fb = root.querySelector('.edge-bar [data-a=fwd]');
+          if (bb) bb.disabled = tb.hi === 0;
+          if (fb) fb.disabled = tb.hi >= tb.stack.length - 1;
+          page.scrollTop = 0;
+          if (e.type === 'newtab') {
+            page.innerHTML = `<div class="edge-newtab">
+              <div class="edge-logo">Microsoft <b>Edge</b></div>
+              <div class="edge-search">${Icon.glyph('search')}<input placeholder="搜索网页"></div>
+              <div class="edge-links">${LINKS.map((l, i) => `<div class="edge-link" data-link="${i}"><div class="ic" style="background:${l.color}">${Icon.app(l.icon)}</div><span>${l.name}</span></div>`).join('')}</div>
+            </div>`;
+            const si = page.querySelector('.edge-search input');
+            si.addEventListener('keydown', ev => { if (ev.key === 'Enter' && si.value.trim()) nav({ type: 'search', q: si.value.trim() }); });
+          } else if (e.type === 'search') {
+            const rs = results(e.q);
+            page._rs = rs;
+            page.innerHTML = `<div class="edge-results"><div class="q">${esc(e.q)}</div><div class="cnt">约 ${(e.q.length * 1387 + 520).toLocaleString()} 个结果</div>
+              ${rs.map((r, i) => `<div class="edge-res" data-res="${i}"><div class="u">${esc(r.u)}</div><div class="ti">${esc(r.t)}</div><div class="de">${esc(r.d)}</div></div>`).join('')}</div>`;
+          } else {
+            page.innerHTML = `<div class="edge-art">
+              <div class="u">${esc(e.url)}</div>
+              <h1>${esc(e.title)}</h1>
+              ${(e.body || []).map(p => `<p>${esc(p)}</p>`).join('')}
+              <button class="btn" data-art-back="1">返回搜索结果</button>
+            </div>`;
+          }
+        };
+        const nav = entry => { const t = T(); t.stack = t.stack.slice(0, t.hi + 1); t.stack.push(entry); t.hi = t.stack.length - 1; render(); };
+        const search = q => nav({ type: 'search', q });
+        const openResult = i => {
+          const r = page._rs[i];
+          nav({ type: 'page', title: r.t, url: r.u, body: [r.d, `这是“${r.t}”的模拟网页内容。网页版 Windows 11 不会发起真实网络请求，页面内容由本地生成。`, '你可以在地址栏输入新的关键词继续搜索，或点击下方按钮返回搜索结果。'] });
+        };
+        const star = () => {
+          const e = T().stack[T().hi];
+          const key = e.type === 'newtab' ? '' : e.type === 'search' ? e.q : e.title;
+          if (!key) { Shell.toast('Microsoft Edge', '当前页面无法添加到收藏夹。'); return; }
+          const i = marks.indexOf(key);
+          if (i >= 0) { marks.splice(i, 1); Shell.toast('Microsoft Edge', `已从收藏夹移除“${key}”`); }
+          else { marks.push(key); Shell.toast('Microsoft Edge', `已添加“${key}”到收藏夹`); }
+          renderBm();
+        };
+        w.tabsEl.onclick = ev => {
+          const x = ev.target.closest('[data-x]');
+          if (x) {
+            const i = +x.dataset.x;
+            if (tabs.length === 1) { WM.close(w); return; }
+            tabs.splice(i, 1);
+            cur = Math.max(0, Math.min(cur, tabs.length - 1));
+            render(); return;
+          }
+          const t = ev.target.closest('[data-t]');
+          if (t) { cur = +t.dataset.t; render(); return; }
+          if (ev.target.closest('[data-new]')) { tabs.push({ stack: [{ type: 'newtab' }], hi: 0 }); cur = tabs.length - 1; render(); }
+        };
+        root.querySelector('.edge-bar').addEventListener('click', ev => {
+          const b = ev.target.closest('[data-a]');
+          if (!b) return;
+          const a = b.dataset.a, t = T(), r = b.getBoundingClientRect();
+          if (a === 'back') { if (t.hi > 0) { t.hi--; render(); } }
+          else if (a === 'fwd') { if (t.hi < t.stack.length - 1) { t.hi++; render(); } }
+          else if (a === 'reload') { render(); Shell.toast('Microsoft Edge', '页面已刷新。'); }
+          else if (a === 'home') { if (t.stack[t.hi].type === 'newtab') Shell.toast('Microsoft Edge', '当前已在主页。'); else nav({ type: 'newtab' }); }
+          else if (a === 'star') star();
+          else if (a === 'ext') Shell.contextMenu(r.left - 180, r.bottom + 4, [
+            { icon: 'apps', label: '管理扩展', act: () => Shell.toast('Microsoft Edge', '已安装 0 个扩展。') },
+            { icon: 'plus', label: '获取 Microsoft Edge 扩展', act: () => search('Microsoft Edge 扩展') }
+          ]);
+          else if (a === 'profile') Shell.contextMenu(r.left - 180, r.bottom + 4, [
+            { icon: 'user', label: USER, act: () => WM.openApp('settings', { page: 'accounts' }) },
+            { icon: 'cloud', label: '同步已开启', act: () => Shell.toast('Microsoft Edge', '同步已开启。') },
+            { icon: 'settings', label: '个人资料设置', act: () => WM.openApp('settings', { page: 'accounts' }) }
+          ]);
+          else if (a === 'more') Shell.contextMenu(r.left - 200, r.bottom + 4, [
+            { icon: 'plus', label: '新建标签页', kbd: 'Ctrl+T', act: () => { tabs.push({ stack: [{ type: 'newtab' }], hi: 0 }); cur = tabs.length - 1; render(); } },
+            { icon: 'clock', label: '历史记录', act: () => Shell.toast('Microsoft Edge', `本标签页共 ${t.stack.length} 条访问记录。`) },
+            { icon: 'star', label: '收藏夹', act: () => { if (marks.length) search(marks[0]); else Shell.toast('Microsoft Edge', '收藏夹为空。'); } },
+            { icon: 'zoom-in', label: '缩放 100%', act: () => Shell.toast('Microsoft Edge', '当前缩放比例为 100%。') },
+            { icon: 'settings', label: '设置', act: () => WM.openApp('settings', { page: 'network' }) }
+          ]);
+        });
+        page.addEventListener('click', ev => {
+          const link = ev.target.closest('[data-link]');
+          if (link) { search(LINKS[+link.dataset.link].q); return; }
+          const res = ev.target.closest('[data-res]');
+          if (res) { openResult(+res.dataset.res); return; }
+          if (ev.target.closest('[data-art-back]')) { const t = T(); if (t.hi > 0) { t.hi--; render(); } }
+        });
+        bm.addEventListener('click', ev => { const b = ev.target.closest('[data-bm]'); if (b) search(b.dataset.bm); });
+        urlInp.addEventListener('keydown', ev => {
+          if (ev.key !== 'Enter') return;
+          const v = urlInp.value.trim();
+          if (!v) return;
+          if (/^https?:\/\//i.test(v)) nav({ type: 'page', title: v.replace(/^https?:\/\//i, '').split('/')[0], url: v, body: ['这是通过地址栏直接访问的模拟页面。', '网页版 Windows 11 不会发起真实网络请求，页面内容由本地生成。'] });
+          else search(v);
+        });
+        tabs.push({ stack: [opts && opts.search ? { type: 'search', q: opts.search } : { type: 'newtab' }], hi: 0 });
+        render();
+        setTimeout(() => { const i = page.querySelector('.edge-search input'); if (i) i.focus(); }, 80);
       }
     });
+    return w;
   }
 
   /* ======================= 照片查看器 ======================= */
   function createPhotos(opts) {
-    const name = opts.name || '照片';
-    const hue = [...name].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
-    return WM.create({
-      appId: 'photos', title: `${name} - 照片`, icon: 'photos', width: 820, height: 560, minWidth: 380, minHeight: 300,
-      content: `<div style="flex:1;min-height:0;display:grid;place-items:center;background:#0b0b0b;position:relative">
-        <canvas style="max-width:92%;max-height:86%;border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.6)"></canvas>
-        <div style="position:absolute;bottom:14px;left:0;right:0;text-align:center;font-size:12px;color:var(--text-secondary)">${esc(name)}</div>
+    const w = WM.create({
+      appId: 'photos', title: `${opts.name || '照片'} - 照片`, icon: 'photos', width: 860, height: 600, minWidth: 400, minHeight: 320,
+      content: `<div class="ph">
+        <div class="ph-stage"><canvas></canvas><div class="ph-name"></div></div>
+        <div class="ph-bar">
+          <button class="icon-btn" data-a="prev" data-tip="上一个">${Icon.glyph('chevron-left')}</button>
+          <button class="icon-btn" data-a="next" data-tip="下一个">${Icon.glyph('chevron-right')}</button>
+          <span style="flex:1"></span>
+          <button class="icon-btn" data-a="zin" data-tip="放大">${Icon.glyph('zoom-in')}</button>
+          <button class="icon-btn" data-a="zout" data-tip="缩小">${Icon.glyph('zoom-out')}</button>
+          <button class="icon-btn" data-a="rot" data-tip="旋转">${Icon.glyph('refresh')}</button>
+          <button class="icon-btn" data-a="reset" data-tip="还原">${Icon.glyph('grid')}</button>
+          <span style="flex:1"></span>
+          <button class="icon-btn" data-a="slide" data-tip="幻灯片放映">${Icon.glyph('play')}</button>
+          <button class="icon-btn" data-a="del" data-tip="删除">${Icon.glyph('trash')}</button>
+        </div>
       </div>`,
       onMount(w, root) {
-        const cv = root.querySelector('canvas');
-        const W = 640, H = 400;
+        const cv = root.querySelector('canvas'), nameEl = root.querySelector('.ph-name');
+        const W = 800, H = 500;
         cv.width = W; cv.height = H;
         const c = cv.getContext('2d');
-        if (opts.src) {
-          const im = new Image();
-          im.onload = () => {
-            const k = Math.min(W / im.width, H / im.height);
+        let list = imageFiles(), idx = Math.max(0, list.findIndex(x => x.name === opts.name));
+        let scale = 1, rot = 0, slide = null;
+        const apply = () => { cv.style.transform = `scale(${scale}) rotate(${rot}deg)`; };
+        const draw = () => {
+          list = imageFiles();
+          if (!list.length) {
             c.fillStyle = '#0b0b0b'; c.fillRect(0, 0, W, H);
-            c.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k);
-          };
-          im.src = opts.src;
-          return;
-        }
-        const g = c.createLinearGradient(0, 0, W, H);
-        g.addColorStop(0, `hsl(${hue},70%,28%)`);
-        g.addColorStop(1, `hsl(${(hue + 60) % 360},75%,12%)`);
-        c.fillStyle = g; c.fillRect(0, 0, W, H);
-        c.fillStyle = 'rgba(255,255,255,.14)';
-        for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(80 + i * 130, 90 + (i % 2) * 40, 30 + i * 6, 0, 7); c.fill(); }
-        c.fillStyle = 'rgba(0,0,0,.35)';
-        c.beginPath(); c.moveTo(0, H); c.lineTo(0, 260); c.lineTo(160, 170); c.lineTo(320, 280); c.lineTo(470, 190); c.lineTo(W, 300); c.lineTo(W, H); c.fill();
+            nameEl.textContent = '图片文件夹为空';
+            cv.style.transform = 'none';
+            return;
+          }
+          if (idx >= list.length) idx = 0;
+          if (idx < 0) idx = list.length - 1;
+          const item = list[idx];
+          nameEl.textContent = `${item.name} · ${idx + 1} / ${list.length}`;
+          w.titleEl.textContent = `${item.name} - 照片`;
+          c.fillStyle = '#0b0b0b'; c.fillRect(0, 0, W, H);
+          if (item.node.dataUrl) {
+            const im = new Image();
+            im.onload = () => { const k = Math.min(W / im.width, H / im.height); c.fillStyle = '#0b0b0b'; c.fillRect(0, 0, W, H); c.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k); };
+            im.src = item.node.dataUrl;
+          } else {
+            const hue = [...item.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 360;
+            const g = c.createLinearGradient(0, 0, W, H);
+            g.addColorStop(0, `hsl(${hue},70%,28%)`);
+            g.addColorStop(1, `hsl(${(hue + 60) % 360},75%,12%)`);
+            c.fillStyle = g; c.fillRect(0, 0, W, H);
+            c.fillStyle = 'rgba(255,255,255,.14)';
+            for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(80 + i * 160, 110 + (i % 2) * 40, 30 + i * 6, 0, 7); c.fill(); }
+            c.fillStyle = 'rgba(0,0,0,.35)';
+            c.beginPath(); c.moveTo(0, H); c.lineTo(0, 300); c.lineTo(180, 200); c.lineTo(360, 330); c.lineTo(540, 220); c.lineTo(W, 340); c.lineTo(W, H); c.fill();
+          }
+          apply();
+        };
+        const go = d => { idx = (idx + d + list.length) % Math.max(1, list.length); scale = 1; rot = 0; draw(); };
+        root.querySelector('.ph-bar').addEventListener('click', e => {
+          const b = e.target.closest('[data-a]');
+          if (!b) return;
+          const a = b.dataset.a;
+          if (a === 'prev') go(-1);
+          else if (a === 'next') go(1);
+          else if (a === 'zin') { scale = Math.min(4, scale + .25); apply(); }
+          else if (a === 'zout') { scale = Math.max(.25, scale - .25); apply(); }
+          else if (a === 'rot') { rot = (rot + 90) % 360; apply(); }
+          else if (a === 'reset') { scale = 1; rot = 0; apply(); }
+          else if (a === 'slide') {
+            if (slide) { clearInterval(slide); slide = null; b.classList.remove('on'); }
+            else { slide = setInterval(() => go(1), 2500); b.classList.add('on'); }
+          } else if (a === 'del') {
+            const item = list[idx];
+            if (!item) return;
+            const parent = resolve(item.path.slice(0, -1));
+            if (parent && parent.children) {
+              delete parent.children[item.name];
+              trashAdd({ name: item.name, kind: 'img', icon: 'img', node: item.node, parent, from: pathStr(item.path.slice(0, -1)) });
+              Shell.toast('回收站', `已将“${item.name}”移入回收站`);
+            }
+            scale = 1; rot = 0;
+            draw();
+            fsChanged();
+          }
+        });
+        w.onClose = () => { if (slide) clearInterval(slide); };
+        draw();
       }
     });
+    return w;
   }
 
   /* ======================= 关于 Windows ======================= */
@@ -956,7 +1598,7 @@
           if (get) {
             const id = get.dataset.get, item = STORE_ITEMS.find(x => x.id === id);
             if (STORE_INSTALLED.has(id)) {
-              if (window.Apps && window.Apps[id]) WM.openApp(id); else Shell.toast('Microsoft Store', `“${item.name}”为商店演示条目，暂无可打开的窗口。`);
+              if (window.Apps && window.Apps[id]) WM.openApp(id); else Shell.toast('Microsoft Store', `无法打开“${item.name}”。`);
               return;
             }
             const bar = body.querySelector('.store-prog'), fill = bar.firstElementChild;
@@ -1070,13 +1712,13 @@
   const CK_NAV = [['focus', '焦点时段', 'timer'], ['timer', '计时器', 'clock'], ['alarm', '闹钟', 'alarm'], ['sw', '秒表', 'stopwatch'], ['world', '世界时钟', 'globe']];
   const CK_CITIES = [['北京', 8], ['东京', 9], ['伦敦', 0], ['纽约', -5], ['悉尼', 11], ['迪拜', 4]];
   const CK_CIRC = 289;
-  function createClock() {
+  function createClock(opts) {
     return WM.create({
       appId: 'clock', title: '时钟', icon: 'clock', width: 880, height: 560, minWidth: 600, minHeight: 420,
       content: `<div class="app"><div class="app-side"></div><div class="ck-main"></div></div>`,
       onMount(w, root) {
         const side = root.querySelector('.app-side'), main = root.querySelector('.ck-main');
-        let page = 'focus', ticks = 0;
+        let page = opts && CK_NAV.some(n => n[0] === opts.page) ? opts.page : 'focus', ticks = 0;
         const st = {
           focus: { total: 1500, left: 1500, running: false, done: 0 },
           timer: { total: 300, left: 300, running: false },
@@ -1468,7 +2110,8 @@
           <span class="dur" style="font-size:12px;color:var(--text-secondary);min-width:40px">0:00</span>
           <span class="sp"></span>${Icon.glyph('volume')}<input type="range" class="w11" data-vol min="0" max="100" value="70" style="width:110px"></div></div>`,
       onMount(w, root) {
-        let i = 0, pos = 0, playing = false;
+        let i = 0, pos = 0, playing = false, view = 'all';
+        const fav = new Set([1, 3]), recent = [0];
         const side = root.querySelector('.app-side'), list = root.querySelector('.mu-list'), now = root.querySelector('.mu-now');
         const seek = root.querySelector('[data-seek]'), vol = root.querySelector('[data-vol]'), curEl = root.querySelector('.cur'), durEl = root.querySelector('.dur'), playBtn = root.querySelector('.mu-play');
         const fmt = s => `${Math.floor(s / 60)}:${p2(Math.floor(s % 60))}`;
@@ -1479,8 +2122,12 @@
           playBtn.innerHTML = Icon.glyph(playing ? 'pause' : 'play');
         };
         const render = () => {
-          side.innerHTML = ['我的音乐', '收藏', '最近播放'].map((n, k) => `<div class="app-nav-item ${k === 0 ? 'sel' : ''}">${Icon.glyph(['music-note', 'heart', 'clock'][k])}<span>${n}</span></div>`).join('');
-          list.innerHTML = MU_TRACKS.map((t, k) => `<div class="mu-track ${k === i ? 'sel' : ''}" data-k="${k}"><span class="n">${k + 1}</span><span>${esc(t.t)}</span><span class="al">${esc(t.al)}</span><span class="d">${fmt(t.d)}</span></div>`).join('');
+          side.innerHTML = [['all', '我的音乐', 'music-note'], ['fav', '收藏', 'heart'], ['recent', '最近播放', 'clock']]
+            .map(([id, n, ic]) => `<div class="app-nav-item ${view === id ? 'sel' : ''}" data-v="${id}">${Icon.glyph(ic)}<span>${n}</span></div>`).join('');
+          const rows = MU_TRACKS.map((t, k) => ({ t, k })).filter(x => view === 'all' || (view === 'fav' ? fav.has(x.k) : recent.includes(x.k)));
+          list.innerHTML = rows.length
+            ? rows.map(({ t, k }) => `<div class="mu-track ${k === i ? 'sel' : ''}" data-k="${k}"><span class="n">${k + 1}</span><span>${esc(t.t)}</span><span class="al">${esc(t.al)}</span><button class="mu-fav ${fav.has(k) ? 'on' : ''}" data-fav="${k}" data-tip="${fav.has(k) ? '取消收藏' : '添加到收藏'}">${Icon.glyph(fav.has(k) ? 'star-fill' : 'star')}</button><span class="d">${fmt(t.d)}</span></div>`).join('')
+            : '<div class="app-empty">这里还没有内容。</div>';
           const t = MU_TRACKS[i];
           now.innerHTML = `<div class="mu-cover" style="background:${MU_COVERS[i % MU_COVERS.length]}"></div><div style="font-size:16px;font-weight:600;text-align:center">${esc(t.t)}</div><div style="font-size:13px;color:var(--text-secondary);text-align:center">${esc(t.a)} · ${esc(t.al)}</div>`;
           sync();
@@ -1493,7 +2140,19 @@
           else { i = (i + 1) % MU_TRACKS.length; pos = 0; }
           render();
         });
-        list.addEventListener('click', e => { const t = e.target.closest('[data-k]'); if (t) { i = +t.dataset.k; pos = 0; playing = true; render(); } });
+        const play = k => { i = k; pos = 0; playing = true; const r = recent.indexOf(k); if (r >= 0) recent.splice(r, 1); recent.unshift(k); render(); };
+        side.addEventListener('click', e => { const v = e.target.closest('[data-v]'); if (v) { view = v.dataset.v; render(); } });
+        list.addEventListener('click', e => {
+          const f = e.target.closest('[data-fav]');
+          if (f) {
+            const k = +f.dataset.fav;
+            if (fav.has(k)) { fav.delete(k); Shell.toast('音乐', `已从收藏中移除“${MU_TRACKS[k].t}”`); }
+            else { fav.add(k); Shell.toast('音乐', `已将“${MU_TRACKS[k].t}”添加到收藏`); }
+            render(); return;
+          }
+          const t = e.target.closest('[data-k]');
+          if (t) play(+t.dataset.k);
+        });
         seek.addEventListener('input', () => { pos = seek.value / 100 * MU_TRACKS[i].d; sync(); });
         vol.addEventListener('input', () => vol.style.setProperty('--p', vol.value + '%'));
         vol.style.setProperty('--p', '70%');

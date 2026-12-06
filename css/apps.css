@@ -645,7 +645,7 @@
 .mu { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .mu-body { flex: 1; min-height: 0; display: flex; }
 .mu-list { flex: 1; min-width: 0; overflow-y: auto; padding: 8px 12px; }
-.mu-track { height: 44px; display: grid; grid-template-columns: 28px 1fr 1fr 56px; align-items: center; gap: 12px; padding: 0 10px; border-radius: var(--radius-control); font-size: 13px; }
+.mu-track { height: 44px; display: grid; grid-template-columns: 28px 1fr 1fr 28px 56px; align-items: center; gap: 12px; padding: 0 10px; border-radius: var(--radius-control); font-size: 13px; }
 .mu-track:hover { background: var(--subtle-fill-secondary); }
 .mu-track.sel { background: rgba(0, 120, 212, .28); }
 .mu-track .n { color: var(--text-secondary); text-align: center; }
@@ -694,3 +694,53 @@
 .cm-shutter:active { transform: scale(.94); }
 .cm-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s linear; }
 .cm-flash.on { opacity: .8; transition: none; }
+
+/* ---------- 设置：详情页返回按钮 ---------- */
+.set-back { margin: 8px 0 0; }
+.set-back .btn { height: 28px; padding: 0 10px; }
+.set-back .btn svg { width: 12px; height: 12px; }
+
+/* ---------- 记事本：菜单按钮与另存为栏 ---------- */
+.np-menu button { height: 26px; padding: 0 10px; border-radius: var(--radius-control); font-size: 14px; color: var(--text-primary); }
+.np-menu button:hover { background: var(--subtle-fill-secondary); }
+.np-save { height: 40px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--divider); font-size: 13px; }
+.np-save[hidden] { display: none; }
+.np-save .textbox { flex: 1; max-width: 320px; }
+
+/* ---------- 计算器：模式按钮与历史记录 ---------- */
+.calc-mode { height: 28px; padding: 0 8px; border-radius: var(--radius-control); display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-primary); }
+.calc-mode:hover { background: var(--subtle-fill-secondary); }
+.calc-mode svg { width: 12px; height: 12px; color: var(--text-secondary); }
+.calc-mode svg:first-child { width: 16px; height: 16px; color: var(--text-primary); }
+.calc-hist { max-height: 132px; overflow-y: auto; margin: 0 6px 4px; border-radius: var(--radius-control); background: var(--card-bg-default); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
+.calc-hist[hidden] { display: none; }
+.calc-hist-item { padding: 8px 12px; font-size: 13px; text-align: right; color: var(--text-secondary); }
+.calc-hist-item:hover { background: var(--subtle-fill-secondary); color: var(--text-primary); }
+.calc-hist-empty { padding: 14px 12px; font-size: 13px; color: var(--text-tertiary); text-align: center; }
+
+/* ---------- Edge：收藏夹栏与文章页 ---------- */
+.edge-bm { height: 30px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+.edge-bm-item { height: 24px; padding: 0 8px; border-radius: var(--radius-control); display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.edge-bm-item:hover { background: var(--subtle-fill-secondary); color: var(--text-primary); }
+.edge-bm-item svg { width: 12px; height: 12px; }
+.edge-bm-empty { font-size: 12px; color: var(--text-tertiary); padding: 0 8px; }
+.edge-res { cursor: pointer; border-radius: var(--radius-control); padding: 6px 8px; margin: 0 -8px 16px; }
+.edge-res:hover { background: rgba(255, 255, 255, .05); }
+.edge-art { max-width: 720px; margin: 0 auto; padding: 40px 24px; }
+.edge-art .u { font-size: 12px; color: var(--accent-text); }
+.edge-art h1 { font-family: var(--font-display); font-size: 28px; line-height: 36px; font-weight: 600; margin: 8px 0 16px; }
+.edge-art p { font-size: 15px; line-height: 26px; color: var(--text-secondary); margin: 0 0 14px; }
+
+/* ---------- 照片：舞台与工具栏 ---------- */
+.ph { display: flex; flex-direction: column; height: 100%; min-height: 0; background: #0b0b0b; }
+.ph-stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; }
+.ph-stage canvas { max-width: 92%; max-height: 86%; border-radius: 8px; box-shadow: 0 12px 40px rgba(0, 0, 0, .6); transition: transform .18s var(--ease-out); }
+.ph-name { position: absolute; bottom: 12px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--text-secondary); }
+.ph-bar { height: 48px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px; background: rgba(32, 32, 32, .9); border-top: 1px solid rgba(255, 255, 255, .06); }
+.ph-bar .icon-btn.on { background: var(--accent-fill-default); color: var(--text-on-accent); }
+
+/* ---------- 音乐：收藏按钮 ---------- */
+.mu-fav { width: 24px; height: 24px; border-radius: var(--radius-control); display: grid; place-items: center; color: var(--text-tertiary); }
+.mu-fav:hover { background: var(--subtle-fill-secondary); color: var(--text-primary); }
+.mu-fav.on { color: #ffc83d; }
+.mu-fav svg { width: 14px; height: 14px; }

@@ -386,7 +386,7 @@
   }
 
   window.WM = {
-    create, focus, minimize, restore, toggleMax, close, taskView, openApp, applySnap,
+    create, focus, minimize, restore, toggleMax, close, taskView, openApp, applySnap, setRect,
     list: () => [...wins.values()],
     get: id => wins.get(id),
     byEl: el => [...wins.values()].find(w => w.el === el) || null,

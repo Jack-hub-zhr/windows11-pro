@@ -321,6 +321,30 @@
       `<path d="M10.4 13.4v4M8.4 15.4h4" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>` +
       `<circle cx="20" cy="14.2" r="1.3" fill="#4CC2FF"/><circle cx="22.6" cy="16.6" r="1.3" fill="#E5484D"/>`
     ),
+    minecraft: A(
+      '',
+      `<path d="M16 3.6 28 9.8v12.4L16 28.4 4 22.2V9.8z" fill="#6B4A2F"/>` +
+      `<path d="M16 3.6 28 9.8 16 16 4 9.8z" fill="#74C947"/>` +
+      `<path d="M16 16v12.4l12-6.2V9.8z" fill="#8A5A35"/>` +
+      `<path d="M4 9.8 16 16v12.4L4 22.2z" fill="#5E3F28"/>` +
+      `<path d="M8.4 7.6l3.2-1.6 3 1.6-3.2 1.7zM20.2 8.4l2.8 1.4-2.6 1.4-2.8-1.4z" fill="#4E9E2E"/>` +
+      `<path d="M19.4 18.6l3-1.5v3.1l-3 1.6zM9 17.4l3 1.6v3.2l-3-1.6z" fill="#4A301D"/>`
+    ),
+    forza: A(
+      grad('g-fz1', '#FF8A3D', '#D13B1F'),
+      `<circle cx="16" cy="16" r="13" fill="url(#g-fz1)"/>` +
+      `<path d="M6 19.5h20M7.5 23h13" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>` +
+      `<path d="M9.2 17.2l2-4.4a2.6 2.6 0 0 1 2.4-1.6h4.8a2.6 2.6 0 0 1 2.4 1.6l2 4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>` +
+      `<path d="M7.4 17.2h17.2v3.4a1.4 1.4 0 0 1-1.4 1.4H8.8a1.4 1.4 0 0 1-1.4-1.4z" fill="#fff"/>` +
+      `<circle cx="11" cy="22" r="2" fill="#20242B"/><circle cx="21" cy="22" r="2" fill="#20242B"/>`
+    ),
+    taskmgr: A(
+      grad('g-tm1', '#3B82F6', '#1E3A8A'),
+      `<rect x="4" y="5" width="24" height="22" rx="4" fill="url(#g-tm1)"/>` +
+      `<rect x="7" y="8" width="18" height="13" rx="2" fill="#0E1726"/>` +
+      `<path d="M8.6 16.4l3.2-3.4 2.6 2.2 3.4-4.6 3.6 3.2 2-1.4" fill="none" stroke="#5EEAD4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>` +
+      `<path d="M11 24h10" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".8"/>`
+    ),
     weather: `<svg viewBox="0 0 24 24"><circle cx="9" cy="8.6" r="4" fill="#FFC83D"/><path d="M9 1.6v1.7M2.3 8.6H4M4.3 3.9l1.1 1.1M13.7 3.9l-1.1 1.1" stroke="#FFC83D" stroke-width="1.7" stroke-linecap="round"/><path d="M8.3 20.2a3.7 3.7 0 0 1-.4-7.38 5 5 0 0 1 9.6 1.1 3.15 3.15 0 0 1-.5 6.28z" fill="#F2F4F7"/></svg>`,
     'windows-color': `<svg viewBox="0 0 24 24"><path fill="#0078D4" d="M2 2h9.5v9.5H2zM12.5 2H22v9.5h-9.5zM2 12.5h9.5V22H2zM12.5 12.5H22V22h-9.5z"/></svg>`
   };
