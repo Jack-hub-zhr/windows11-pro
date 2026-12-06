@@ -198,13 +198,6 @@
           if (row.dataset.path) go(row.dataset.path.split('|'));
           else openItem(row.dataset.name);
         });
-        // 触屏：单击即可打开
-        list.addEventListener('tapopen', e => {
-          const row = e.target.closest('[data-name]');
-          if (!row) return;
-          if (row.dataset.path) go(row.dataset.path.split('|'));
-          else openItem(row.dataset.name);
-        });
         list.addEventListener('contextmenu', e => {
           e.preventDefault(); e.stopPropagation();
           const row = e.target.closest('[data-name]');
@@ -380,7 +373,7 @@
       list.innerHTML = html;
 
       // 选中态
-      list.querySelectorAll('[data-name]').forEach(el => { el.classList.toggle('sel', st.sel.has(el.dataset.name)); el.setAttribute('data-tapopen', ''); });
+      list.querySelectorAll('[data-name]').forEach(el => el.classList.toggle('sel', st.sel.has(el.dataset.name)));
 
       // 重命名输入
       if (st.editing) {

@@ -168,76 +168,11 @@
     if (id === 'start' && open) setTimeout(() => { const i = $('#start .st-search input'); if (i && $('#start').dataset.view === 'home') i.focus(); }, 60);
   }
 
-  /* ---------------- 顶部菜单栏 ---------------- */
-  const MENUS = {
-    app: () => {
-      const a = WM.active();
-      return [
-        { icon: 'info', label: a ? `关于 ${a.title}` : '关于 Windows', act: () => WM.openApp('about') },
-        { sep: true },
-        { icon: 'settings', label: '系统设置…', act: () => openApp('settings') },
-        { icon: 'close', label: '退出', dis: !a, act: () => WM.close(a) }
-      ];
-    },
-    file: () => {
-      const a = WM.active();
-      return [
-        { icon: 'plus', label: '新建窗口', act: () => openApp('explorer') },
-        { icon: 'folder', label: '打开文件资源管理器', act: () => openApp('explorer') },
-        { icon: 'terminal', label: '在终端中打开', act: () => openApp('terminal') },
-        { sep: true },
-        { icon: 'close', label: '关闭窗口', dis: !a, act: () => WM.close(a) }
-      ];
-    },
-    edit: () => [
-      { icon: 'cut', label: '剪切', dis: true },
-      { icon: 'copy', label: '复制', dis: true },
-      { icon: 'paste', label: '粘贴', dis: true },
-      { sep: true },
-      { icon: 'search', label: '搜索应用与文件', act: () => { toggle('start'); setTimeout(() => { const i = $('#start .st-search input'); if (i) i.focus(); }, 80); } }
-    ],
-    view: () => [
-      { icon: 'taskview', label: '任务视图', act: () => WM.taskView() },
-      { icon: 'grid', label: '显示桌面', act: () => WM.minimizeAll() },
-      { icon: 'refresh', label: '刷新桌面', act: () => Wallpaper.render() },
-      { sep: true },
-      { icon: 'image', label: '个性化', act: () => WM.openApp('settings', { page: 'personalization' }) }
-    ],
-    window: () => {
-      const a = WM.active();
-      const list = WM.list();
-      return [
-        { icon: 'window-min', label: '最小化', dis: !a, act: () => WM.minimize(a) },
-        { icon: 'window-max', label: a && a.maximized ? '还原' : '最大化', dis: !a, act: () => WM.toggleMax(a) },
-        { sep: true },
-        ...list.map(w => ({ icon: w.icon, label: w.title, act: () => WM.focus(w) })),
-        { sep: true },
-        { icon: 'close', label: '关闭所有窗口', dis: !list.length, act: () => list.forEach(w => WM.close(w)) }
-      ];
-    },
-    help: () => [
-      { icon: 'info', label: '关于 Windows', act: () => WM.openApp('about') },
-      { icon: 'settings', label: '系统设置', act: () => openApp('settings') }
-    ]
-  };
-
-  function openMenu(key, anchor) {
-    const items = MENUS[key] && MENUS[key]();
-    if (!items) return;
-    const r = anchor.getBoundingClientRect();
-    contextMenu(r.left, r.bottom + 4, items);
-    anchor.classList.add('open');
-  }
-
+  /* ---------------- 顶部菜单栏（仅保留开始与状态项，操作逻辑为 Win11） ---------------- */
   function initMenubar() {
     $('#mb-left').innerHTML = `
       <button class="mb-item mb-logo" data-act="start" data-tip="开始">${Icon.glyph('windows')}</button>
-      <button class="mb-item mb-app" id="mb-app" data-menu="app">Windows</button>
-      <button class="mb-item" data-menu="file">文件</button>
-      <button class="mb-item" data-menu="edit">编辑</button>
-      <button class="mb-item" data-menu="view">显示</button>
-      <button class="mb-item" data-menu="window">窗口</button>
-      <button class="mb-item" data-menu="help">帮助</button>`;
+      <div class="mb-item mb-app" id="mb-app">Windows</div>`;
     $('#mb-right').innerHTML = `
       <button class="mb-item" id="mb-widgets" data-fly="widgets" data-tip="小组件">${Icon.app('weather')}<span>22°C</span></button>
       <button class="mb-item" id="mb-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button>
@@ -249,12 +184,6 @@
       <button class="mb-item" id="mb-bell" data-fly="notif" data-tip="通知">${Icon.glyph('bell')}</button>`;
 
     $('#menubar').addEventListener('click', e => {
-      const menu = e.target.closest('[data-menu]');
-      if (menu) {
-        if (menu.classList.contains('open')) closeCtx();
-        else openMenu(menu.dataset.menu, menu);
-        return;
-      }
       const act = e.target.closest('[data-act]');
       if (act) {
         if (act.dataset.act === 'start') toggle('start');
@@ -539,7 +468,7 @@
   /* ---------------- 桌面图标 ---------------- */
   function initDesktop() {
     const host = $('#desktop-icons');
-    host.innerHTML = DESKTOP_ICONS.map((d, i) => `<div class="dicon" data-i="${i}" data-tapopen>${Icon.app(d.icon)}<span>${esc(d.name)}</span></div>`).join('');
+    host.innerHTML = DESKTOP_ICONS.map((d, i) => `<div class="dicon" data-i="${i}">${Icon.app(d.icon)}<span>${esc(d.name)}</span></div>`).join('');
     const icons = [...host.children];
     const select = (list) => icons.forEach((ic, i) => ic.classList.toggle('sel', list.includes(i)));
 
@@ -551,11 +480,6 @@
       select([i]);
     });
     host.addEventListener('dblclick', e => {
-      const ic = e.target.closest('.dicon');
-      if (ic) DESKTOP_ICONS[+ic.dataset.i].open();
-    });
-    // 触屏：单击即可打开
-    host.addEventListener('tapopen', e => {
       const ic = e.target.closest('.dicon');
       if (ic) DESKTOP_ICONS[+ic.dataset.i].open();
     });
@@ -625,71 +549,39 @@
     });
   }
 
-  /* ---------------- 触屏：单击 = 左键全部操作（含打开），双击 = 右键菜单 ---------------- */
+  /* ---------------- 触屏（Win11 逻辑）：单击 = 左键选中，双击 = 打开，长按 = 右键菜单 ---------------- */
   function initTouch() {
-    const TAP_MS = 300, TAP_DIST = 36;
-    let down = null, last = null, pending = null, touchMode = false;
+    const HOLD_MS = 520, MOVE_TOL = 10;
+    let timer = null, start = null;
 
     const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
-    const clearPending = () => { if (pending) { clearTimeout(pending); pending = null; } };
-    const schedule = fn => { clearPending(); pending = setTimeout(() => { pending = null; fn(); }, TAP_MS); };
-    // 双击第二次点按产生的原生 click / dblclick 一律吞掉
+    const clear = () => { if (timer) { clearTimeout(timer); timer = null; } start = null; };
+    // 长按触发右键后，吞掉随之而来的 click
     const swallowNextClick = () => {
       const onClick = e => { e.stopPropagation(); e.preventDefault(); document.removeEventListener('click', onClick, true); };
       document.addEventListener('click', onClick, true);
       setTimeout(() => document.removeEventListener('click', onClick, true), 450);
     };
 
-    document.addEventListener('dblclick', e => {
-      if (touchMode) { e.stopPropagation(); e.preventDefault(); }
-    }, true);
-
     document.addEventListener('pointerdown', e => {
-      touchMode = isTouch(e);
-      if (!touchMode) { down = null; return; }
-      const win = e.target.closest('.win');
-      down = {
-        t: performance.now(), x: e.clientX, y: e.clientY, moved: false, win,
-        wasActive: !!(win && WM.active() && WM.active().el === win)
-      };
-    }, true);
-
-    document.addEventListener('pointermove', e => {
-      if (down && isTouch(e) && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) down.moved = true;
-    }, true);
-
-    document.addEventListener('pointercancel', () => { down = null; last = null; clearPending(); }, true);
-
-    document.addEventListener('pointerup', e => {
-      if (!down || !isTouch(e)) return;
-      const d = down;
-      down = null;
-      if (d.moved || performance.now() - d.t > 650) { last = null; clearPending(); return; }
-      const now = performance.now();
-
-      // 双击 = 鼠标右键
-      if (last && now - last.t < TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < TAP_DIST) {
-        last = null;
-        clearPending();
+      if (!isTouch(e)) return;
+      clear();
+      start = { x: e.clientX, y: e.clientY, target: e.target };
+      timer = setTimeout(() => {
+        timer = null;
+        const t = document.elementFromPoint(start.x, start.y) || start.target;
         swallowNextClick();
-        const t = document.elementFromPoint(e.clientX, e.clientY) || e.target;
         t.dispatchEvent(new MouseEvent('contextmenu', {
           bubbles: true, cancelable: true, view: window,
-          clientX: e.clientX, clientY: e.clientY, button: 2, buttons: 2
+          clientX: start.x, clientY: start.y, button: 2, buttons: 2
         }));
-        return;
-      }
-      last = { t: now, x: e.clientX, y: e.clientY };
-
-      // 单击 = 鼠标左键：平时需要双击才能"打开"的元素，延迟到确认不是双击后再执行
-      const opener = e.target.closest('[data-tapopen]');
-      if (opener) { schedule(() => opener.dispatchEvent(new CustomEvent('tapopen', { bubbles: true }))); return; }
-      const tb = e.target.closest('.win-titlebar');
-      if (tb && d.wasActive && !e.target.closest('.light, .wtab, .wtab-new, button, input')) {
-        const w = WM.byEl(d.win);
-        if (w) schedule(() => WM.toggleMax(w));
-      }
+      }, HOLD_MS);
     }, true);
+    document.addEventListener('pointermove', e => {
+      if (start && isTouch(e) && Math.hypot(e.clientX - start.x, e.clientY - start.y) > MOVE_TOL) clear();
+    }, true);
+    document.addEventListener('pointerup', clear, true);
+    document.addEventListener('pointercancel', clear, true);
   }
 
   /* ---------------- 全局 ---------------- */
