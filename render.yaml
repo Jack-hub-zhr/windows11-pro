@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: windows11-pro
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: .
+    pullRequestPreviewsEnabled: false
