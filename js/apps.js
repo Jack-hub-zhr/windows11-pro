@@ -181,6 +181,7 @@
           <button class="icon-btn" data-nav="fwd" data-tip="前进">${Icon.glyph('arrow-right')}</button>
           <button class="icon-btn" data-nav="up" data-tip="向上">${Icon.glyph('arrow-up')}</button>
           <button class="icon-btn" data-nav="refresh" data-tip="刷新">${Icon.glyph('refresh')}</button>
+          <button class="icon-btn ex-nav-menu" data-nav="menu" data-tip="导航窗格">${Icon.glyph('list')}</button>
           <div class="ex-address"><div class="ex-crumbs" style="display:flex;align-items:center;gap:2px;min-width:0;overflow:hidden"></div><input hidden></div>
           <div class="ex-search">${Icon.glyph('search')}<input placeholder="搜索"></div>
         </div>
@@ -214,6 +215,7 @@
           const b = e.target.closest('[data-nav]');
           if (!b || b.disabled) return;
           const t = tab(), a = b.dataset.nav;
+          if (a === 'menu') { q('.ex-side').classList.toggle('open'); return; }
           if (a === 'back' && t.hi > 0) { t.hi--; t.path = t.hist[t.hi]; }
           else if (a === 'fwd' && t.hi < t.hist.length - 1) { t.hi++; t.path = t.hist[t.hi]; }
           else if (a === 'up') { if (t.path.length > 1) go(t.path.slice(0, -1)); }
@@ -292,8 +294,18 @@
         q('.ex-side').addEventListener('click', e => {
           const it = e.target.closest('.ex-nav-item');
           if (!it) return;
+          q('.ex-side').classList.remove('open');
           go(it.dataset.path.split('|'));
         });
+        const exSearch = q('.ex-search');
+        exSearch.addEventListener('click', () => {
+          if (matchMedia('(max-width: 760px)').matches && !exSearch.classList.contains('expanded')) {
+            exSearch.classList.add('expanded');
+            const inp = exSearch.querySelector('input');
+            inp.focus();
+          }
+        });
+        q('.ex-list').addEventListener('pointerdown', () => q('.ex-side').classList.remove('open'));
         q('.ex-side').addEventListener('contextmenu', e => e.preventDefault());
 
         const list = q('.ex-list');
@@ -740,6 +752,7 @@
     w = WM.create({
       appId: 'settings', title: '设置', icon: 'settings', width: 1000, height: 660, minWidth: 640, minHeight: 420,
       content: `<div class="set">
+        <button class="icon-btn set-nav-menu" data-setnav="menu" data-tip="设置分类">${Icon.glyph('list')}</button>
         <div class="set-side">
           <div class="set-profile"><div class="avatar">J</div><div><div class="nm">${USER}</div><div class="em">jack@outlook.com</div></div></div>
           <div class="set-search">${Icon.glyph('search')}<input placeholder="查找设置"></div>
@@ -759,8 +772,12 @@
         };
         root.querySelector('.set-nav').addEventListener('click', e => {
           const it = e.target.closest('.set-nav-item');
-          if (it) { page = it.dataset.id; detail = null; render(); }
+          if (it) { page = it.dataset.id; detail = null; render(); root.querySelector('.set-side').classList.remove('open'); }
         });
+        root.querySelector('[data-setnav="menu"]').addEventListener('click', () => {
+          root.querySelector('.set-side').classList.toggle('open');
+        });
+        content.addEventListener('pointerdown', () => root.querySelector('.set-side').classList.remove('open'));
         content.addEventListener('click', e => {
           if (e.target.closest('[data-back]')) { detail = null; render(); return; }
           const sw = e.target.closest('[data-sw]');
@@ -1476,6 +1493,48 @@
             fsChanged();
           }
         });
+        /* 触屏：左右滑动切换、双击缩放、双指捏合缩放 */
+        const stage = root.querySelector('.ph-stage');
+        const pts = new Map();
+        let sx = 0, sy = 0, moved = false, pinchD = 0, pinchS = 1, lastTap = 0;
+        const distance = () => { const a = [...pts.values()]; return a.length >= 2 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0; };
+        cv.style.touchAction = 'pan-y';
+        stage.addEventListener('pointerdown', e => {
+          if (e.pointerType === 'mouse') return;
+          pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pts.size === 1) { sx = e.clientX; sy = e.clientY; moved = false; }
+          if (pts.size === 2) { pinchD = distance(); pinchS = scale; moved = true; }
+        });
+        stage.addEventListener('pointermove', e => {
+          if (!pts.has(e.pointerId)) return;
+          pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (pts.size >= 2 && pinchD > 0) {
+            scale = Math.max(1, Math.min(4, pinchS * distance() / pinchD));
+            apply();
+          } else if (pts.size === 1 && Math.hypot(e.clientX - sx, e.clientY - sy) > 14) moved = true;
+        });
+        const endTouch = e => {
+          const wasSingle = pts.size === 1;
+          pts.delete(e.pointerId);
+          if (pts.size < 2) pinchD = 0;
+          if (wasSingle && !moved && e.type === 'pointerup') {
+            const now = performance.now();
+            if (now - lastTap < 400) { scale = scale > 1 ? 1 : 2; apply(); lastTap = 0; }
+            else lastTap = now;
+          } else if (wasSingle && moved && pts.size === 0 && scale === 1 && e.type === 'pointerup') {
+            const dx = e.clientX - sx, dy = e.clientY - sy;
+            if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.35) go(dx < 0 ? 1 : -1);
+          }
+        };
+        stage.addEventListener('pointerup', endTouch);
+        stage.addEventListener('pointercancel', endTouch);
+        stage.addEventListener('wheel', e => {
+          if (!e.ctrlKey) return;
+          e.preventDefault();
+          scale = Math.max(.25, Math.min(4, scale * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+          apply();
+        }, { passive: false });
+
         w.onClose = () => { if (slide) clearInterval(slide); };
         draw();
       }
@@ -1715,9 +1774,10 @@
   function createClock(opts) {
     return WM.create({
       appId: 'clock', title: '时钟', icon: 'clock', width: 880, height: 560, minWidth: 600, minHeight: 420,
-      content: `<div class="app"><div class="app-side"></div><div class="ck-main"></div></div>`,
+      content: `<div class="app"><button class="icon-btn app-menu-btn" data-navmenu="1" data-tip="时钟分类">${Icon.glyph('list')}</button><div class="app-side"></div><div class="ck-main"></div></div>`,
       onMount(w, root) {
         const side = root.querySelector('.app-side'), main = root.querySelector('.ck-main');
+        root.querySelector('[data-navmenu]').addEventListener('click', () => side.classList.toggle('open'));
         let page = opts && CK_NAV.some(n => n[0] === opts.page) ? opts.page : 'focus', ticks = 0;
         const st = {
           focus: { total: 1500, left: 1500, running: false, done: 0 },
@@ -1774,7 +1834,7 @@
           const al = e.target.closest('[data-alarm]');
           if (al) { const x = st.alarms[+al.dataset.alarm]; x.on = !x.on; render(); }
         });
-        side.addEventListener('click', e => { const n = e.target.closest('[data-p]'); if (n) { page = n.dataset.p; render(); } });
+        side.addEventListener('click', e => { const n = e.target.closest('[data-p]'); if (n) { page = n.dataset.p; side.classList.remove('open'); render(); } });
 
         let last = performance.now();
         const iv = setInterval(() => {
@@ -1813,7 +1873,7 @@
   function createTodo() {
     return WM.create({
       appId: 'todo', title: 'Microsoft To Do', icon: 'todo', width: 860, height: 580, minWidth: 560, minHeight: 400,
-      content: `<div class="app"><div class="app-side"></div><div class="td-main">
+      content: `<div class="app"><button class="icon-btn app-menu-btn" data-navmenu="1" data-tip="任务列表">${Icon.glyph('list')}</button><div class="app-side"></div><div class="td-main">
         <div class="app-title"></div><div class="app-sub"></div>
         <div class="td-add"><div class="textbox"><input placeholder="添加任务" data-new></div><button class="btn accent" data-add="1">添加</button></div>
         <div class="td-list"></div>
@@ -1821,6 +1881,7 @@
       onMount(w, root) {
         let list = 'day';
         const side = root.querySelector('.app-side'), listEl = root.querySelector('.td-list'), inp = root.querySelector('[data-new]');
+        root.querySelector('[data-navmenu]').addEventListener('click', () => side.classList.toggle('open'));
         const visible = id => TD_TASKS.filter(t => id === 'done' ? t.done : id === 'important' ? (t.star && !t.done) : id === 'planned' ? (!t.done && !!t.due) : id === 'day' ? (!t.done && (t.due === '今天' || t.star)) : !t.done);
         const render = () => {
           const name = TD_LISTS.find(l => l[0] === list)[1];
@@ -1851,7 +1912,7 @@
           else return;
           render();
         });
-        side.addEventListener('click', e => { const n = e.target.closest('[data-l]'); if (n) { list = n.dataset.l; render(); } });
+        side.addEventListener('click', e => { const n = e.target.closest('[data-l]'); if (n) { list = n.dataset.l; side.classList.remove('open'); render(); } });
         render();
       }
     });
@@ -1945,10 +2006,13 @@
   function createMail() {
     return WM.create({
       appId: 'mail', title: '邮件', icon: 'mail', width: 1040, height: 640, minWidth: 680, minHeight: 420,
-      content: `<div class="ml"><div class="ml-side"></div><div class="ml-list"></div><div class="ml-read"></div></div>`,
+      content: `<div class="ml"><button class="icon-btn app-menu-btn" data-navmenu="1" data-tip="邮件文件夹">${Icon.glyph('list')}</button><div class="ml-side"></div><div class="ml-list"></div><div class="ml-read"></div></div>`,
       onMount(w, root) {
         let folder = 'inbox', selId = MAIL.inbox[0].id, compose = false, reply = false;
         const side = root.querySelector('.ml-side'), listEl = root.querySelector('.ml-list'), read = root.querySelector('.ml-read');
+        root.querySelector('[data-navmenu]').addEventListener('click', () => {
+          side.classList.toggle('open'); root.querySelector('.ml').classList.remove('reading');
+        });
         const cur = () => MAIL[folder];
         const msg = () => cur().find(m => m.id === selId) || null;
         const render = () => {
@@ -1956,13 +2020,14 @@
             MAIL_FOLDERS.map(([id, name, ic]) => `<div class="app-nav-item ${folder === id && !compose ? 'sel' : ''}" data-f="${id}">${Icon.glyph(ic)}<span>${name}</span><span class="cnt">${MAIL[id].length || ''}</span></div>`).join('');
           const items = cur();
           listEl.innerHTML = items.length ? items.map(m => `<div class="ml-item ${m.id === selId && !compose ? 'sel' : ''} ${m.unread ? 'unread' : ''}" data-m="${m.id}"><div class="fr"><span class="nm">${esc(m.from)}</span><span class="tm">${m.time}</span></div><div class="sb">${esc(m.subject)}</div><div class="pv">${esc(m.body.replace(/\n+/g, ' '))}</div></div>`).join('') : '<div class="app-empty">此文件夹为空</div>';
+          const back = `<button class="icon-btn ml-back" data-back="1" data-tip="返回邮件列表">${Icon.glyph('arrow-left')}</button>`;
           if (compose) {
-            read.innerHTML = `<div class="ml-compose"><div class="textbox"><input data-to placeholder="收件人" value="team@contoso.com"></div><div class="textbox"><input data-sub placeholder="主题"></div><textarea data-body placeholder="输入邮件内容"></textarea><div class="ck-row" style="justify-content:flex-start"><button class="btn accent" data-send="1">${Icon.glyph('send')}<span>发送</span></button><button class="btn" data-cancel="1">取消</button></div></div>`;
+            read.innerHTML = `${back}<div class="ml-compose"><div class="textbox"><input data-to placeholder="收件人" value="team@contoso.com"></div><div class="textbox"><input data-sub placeholder="主题"></div><textarea data-body placeholder="输入邮件内容"></textarea><div class="ck-row" style="justify-content:flex-start"><button class="btn accent" data-send="1">${Icon.glyph('send')}<span>发送</span></button><button class="btn" data-cancel="1">取消</button></div></div>`;
             return;
           }
           const m = msg();
-          if (!m) { read.innerHTML = '<div class="app-empty" style="margin:auto">选择一封邮件查看</div>'; return; }
-          read.innerHTML = `<div class="ml-head"><h2>${esc(m.subject)}</h2><div class="ml-from"><div class="avatar">${esc(m.from[0])}</div><div><div>${esc(m.from)}</div><div>${esc(m.addr)} · ${m.time}</div></div></div></div>
+          if (!m) { read.innerHTML = `${back}<div class="app-empty" style="margin:auto">选择一封邮件查看</div>`; return; }
+          read.innerHTML = `${back}<div class="ml-head"><h2>${esc(m.subject)}</h2><div class="ml-from"><div class="avatar">${esc(m.from[0])}</div><div><div>${esc(m.from)}</div><div>${esc(m.addr)} · ${m.time}</div></div></div></div>
             <div class="ml-body">${esc(m.body)}</div>
             <div class="ml-acts"><button class="btn" data-reply="1">${Icon.glyph('reply')}<span>回复</span></button><button class="btn" data-read="1">${Icon.glyph('mail')}<span>${m.unread ? '标为已读' : '标为未读'}</span></button><button class="btn" data-del="1">${Icon.glyph('trash')}<span>删除</span></button></div>
             ${reply ? `<div class="ml-reply"><textarea data-rbody placeholder="回复 ${esc(m.from)}…"></textarea><div class="ck-row" style="justify-content:flex-start"><button class="btn accent" data-rsend="1">发送</button><button class="btn" data-rcancel="1">取消</button></div></div>` : ''}`;
@@ -1970,13 +2035,17 @@
         side.addEventListener('click', e => {
           if (e.target.closest('[data-compose]')) { compose = true; reply = false; render(); return; }
           const f = e.target.closest('[data-f]');
-          if (f) { folder = f.dataset.f; compose = false; reply = false; selId = (cur()[0] || {}).id; render(); }
+          if (f) { folder = f.dataset.f; compose = false; reply = false; selId = (cur()[0] || {}).id; side.classList.remove('open'); root.querySelector('.ml').classList.remove('reading'); render(); }
         });
         listEl.addEventListener('click', e => {
           const it = e.target.closest('[data-m]'); if (!it) return;
           selId = +it.dataset.m; compose = false; reply = false;
           const m = msg(); if (m) m.unread = false;
+          root.querySelector('.ml').classList.add('reading');
           render();
+        });
+        read.addEventListener('click', e => {
+          if (e.target.closest('[data-back]')) { root.querySelector('.ml').classList.remove('reading'); return; }
         });
         read.addEventListener('click', e => {
           if (e.target.closest('[data-send]')) {
@@ -2103,7 +2172,7 @@
   function createMusic() {
     return WM.create({
       appId: 'music', title: '音乐', icon: 'music', width: 940, height: 600, minWidth: 620, minHeight: 420,
-      content: `<div class="mu"><div class="mu-body"><div class="app-side" style="width:180px"></div><div class="mu-list"></div><div class="mu-now"></div></div>
+      content: `<div class="mu"><button class="icon-btn app-menu-btn" data-navmenu="1" data-tip="音乐分类">${Icon.glyph('list')}</button><div class="mu-body"><div class="app-side" style="width:180px"></div><div class="mu-list"></div><div class="mu-now"></div></div>
         <div class="mu-bar"><div class="mu-ctl"><button class="icon-btn" data-a="prev" data-tip="上一曲">${Icon.glyph('skip-prev')}</button><button class="mu-play" data-a="play" data-tip="播放 / 暂停">${Icon.glyph('play')}</button><button class="icon-btn" data-a="next" data-tip="下一曲">${Icon.glyph('skip-next')}</button></div>
           <span class="cur" style="font-size:12px;color:var(--text-secondary);min-width:40px;text-align:right">0:00</span>
           <input type="range" class="w11" data-seek min="0" max="100" value="0" style="flex:1;max-width:420px">
@@ -2113,6 +2182,7 @@
         let i = 0, pos = 0, playing = false, view = 'all';
         const fav = new Set([1, 3]), recent = [0];
         const side = root.querySelector('.app-side'), list = root.querySelector('.mu-list'), now = root.querySelector('.mu-now');
+        root.querySelector('[data-navmenu]').addEventListener('click', () => side.classList.toggle('open'));
         const seek = root.querySelector('[data-seek]'), vol = root.querySelector('[data-vol]'), curEl = root.querySelector('.cur'), durEl = root.querySelector('.dur'), playBtn = root.querySelector('.mu-play');
         const fmt = s => `${Math.floor(s / 60)}:${p2(Math.floor(s % 60))}`;
         const sync = () => {
@@ -2141,7 +2211,7 @@
           render();
         });
         const play = k => { i = k; pos = 0; playing = true; const r = recent.indexOf(k); if (r >= 0) recent.splice(r, 1); recent.unshift(k); render(); };
-        side.addEventListener('click', e => { const v = e.target.closest('[data-v]'); if (v) { view = v.dataset.v; render(); } });
+        side.addEventListener('click', e => { const v = e.target.closest('[data-v]'); if (v) { view = v.dataset.v; side.classList.remove('open'); render(); } });
         list.addEventListener('click', e => {
           const f = e.target.closest('[data-fav]');
           if (f) {
@@ -2177,16 +2247,17 @@
   function createChat() {
     return WM.create({
       appId: 'chat', title: '聊天', icon: 'chat', width: 900, height: 600, minWidth: 560, minHeight: 400,
-      content: `<div class="ch"><div class="ch-list"></div><div class="ch-main"><div class="ch-head"></div><div class="ch-thread"></div>
+      content: `<div class="ch"><button class="icon-btn app-menu-btn" data-navmenu="1" data-tip="聊天列表">${Icon.glyph('list')}</button><div class="ch-list"></div><div class="ch-main"><div class="ch-head"></div><div class="ch-thread"></div>
         <div class="ch-input"><div class="textbox"><input placeholder="输入消息" data-msg></div><button class="btn accent" data-send="1">${Icon.glyph('send')}<span>发送</span></button></div></div></div>`,
       onMount(w, root) {
         let cur = 0;
         const listEl = root.querySelector('.ch-list'), head = root.querySelector('.ch-head'), thread = root.querySelector('.ch-thread'), inp = root.querySelector('[data-msg]');
+        root.querySelector('[data-navmenu]').addEventListener('click', () => root.querySelector('.ch').classList.toggle('show-list'));
         const now = () => { const d = new Date(); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
         const render = () => {
           listEl.innerHTML = CHATS.map((c, i) => `<div class="ch-item ${i === cur ? 'sel' : ''}" data-i="${i}"><div class="avatar" style="background:${c.color}">${esc(c.name[0])}</div><div class="tx"><div class="t">${esc(c.name)}</div><div class="s">${esc((c.msgs[c.msgs.length - 1] || {}).text || '')}</div></div>${c.unread ? `<span class="bd">${c.unread}</span>` : ''}</div>`).join('');
           const c = CHATS[cur];
-          head.innerHTML = `<div class="avatar" style="width:28px;height:28px;font-size:12px;background:${c.color}">${esc(c.name[0])}</div><span>${esc(c.name)}</span>`;
+          head.innerHTML = `<button class="icon-btn ch-back" data-back="1" data-tip="返回聊天列表">${Icon.glyph('arrow-left')}</button><div class="avatar" style="width:28px;height:28px;font-size:12px;background:${c.color}">${esc(c.name[0])}</div><span>${esc(c.name)}</span>`;
           thread.innerHTML = c.msgs.map(m => `<div class="ch-msg ${m.me ? 'me' : ''}">${esc(m.text)}<div class="tm">${m.time}</div></div>`).join('');
           thread.scrollTop = thread.scrollHeight;
         };
@@ -2202,7 +2273,8 @@
         };
         inp.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
         root.querySelector('[data-send]').addEventListener('click', send);
-        listEl.addEventListener('click', e => { const it = e.target.closest('[data-i]'); if (it) { cur = +it.dataset.i; CHATS[cur].unread = 0; render(); } });
+        head.addEventListener('click', e => { if (e.target.closest('[data-back]')) root.querySelector('.ch').classList.add('show-list'); });
+        listEl.addEventListener('click', e => { const it = e.target.closest('[data-i]'); if (it) { cur = +it.dataset.i; CHATS[cur].unread = 0; root.querySelector('.ch').classList.remove('show-list'); render(); } });
         CHATS[cur].unread = 0;
         render();
       }

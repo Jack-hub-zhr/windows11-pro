@@ -64,7 +64,7 @@
   document.addEventListener('pointerover', e => {
     const t = e.target.closest('[data-tip]');
     clearTimeout(tipTimer);
-    if (!t) { tip().classList.remove('show'); return; }
+    if (e.pointerType === 'touch' || e.pointerType === 'pen' || !t) { tip().classList.remove('show'); return; }
     tipTimer = setTimeout(() => {
       const el2 = tip();
       el2.textContent = t.dataset.tip;
@@ -99,22 +99,26 @@
     items.forEach(it => {
       if (it.sep) { m.appendChild(el('<div class="ctx-sep"></div>')); return; }
       const row = el(`<div class="ctx-item ${it.dis ? 'dis' : ''}">${it.icon ? Icon.glyph(it.icon) : '<span class="ic"></span>'}<span>${esc(it.label)}</span>${it.sub ? Icon.glyph('chevron-right').replace('<svg', '<svg class="arrow"') : it.kbd ? `<span class="kbd">${it.kbd}</span>` : ''}</div>`);
+      const openSub = () => {
+        if (subEl) subEl.remove();
+        subEl = buildMenu(it.sub);
+        document.body.appendChild(subEl);
+        const r = row.getBoundingClientRect(), b = subEl.getBoundingClientRect();
+        /* 触屏上优先在父菜单右侧展开，空间不足时改为左侧 / 下方 */
+        let left = r.right + 2;
+        if (left + b.width > innerWidth - 6) left = Math.max(6, r.left - b.width - 2);
+        subEl.style.left = left + 'px';
+        subEl.style.top = Math.max(6, Math.min(innerHeight - b.height - 6, r.top - 4)) + 'px';
+      };
       row.addEventListener('click', e => {
         if (it.dis) return;
-        if (it.sub) return;
+        if (it.sub) { e.stopPropagation(); openSub(); return; }
         e.stopPropagation();
         closeCtx();
         if (it.act) it.act();
       });
       if (it.sub) {
-        row.addEventListener('pointerenter', () => {
-          if (subEl) subEl.remove();
-          subEl = buildMenu(it.sub);
-          document.body.appendChild(subEl);
-          const r = row.getBoundingClientRect(), b = subEl.getBoundingClientRect();
-          subEl.style.left = Math.min(innerWidth - b.width - 6, r.right + 2) + 'px';
-          subEl.style.top = Math.min(innerHeight - b.height - 6, r.top - 4) + 'px';
-        });
+        row.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') openSub(); });
         row.addEventListener('pointerleave', () => {
           setTimeout(() => { if (subEl && !subEl.matches(':hover') && !row.matches(':hover')) { subEl.remove(); subEl = null; } }, 120);
         });
@@ -133,6 +137,7 @@
   }
   document.addEventListener('pointerdown', e => { if (ctxEl && !ctxEl.contains(e.target) && !(subEl && subEl.contains(e.target))) closeCtx(); }, true);
   document.addEventListener('contextmenu', e => {
+    if (e.target.closest('input, textarea, [contenteditable="true"]')) return;
     if (e.target.closest('#desktop, .win, #dock')) e.preventDefault();
   });
 
@@ -466,7 +471,9 @@
   function renderDock() {
     const host = $('#dock-items');
     const wins = WM.list();
-    const order = [...DOCK_PINNED];
+    const narrowDock = matchMedia('(max-width: 900px)').matches;
+    const phoneDock = matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').matches;
+    const order = phoneDock ? DOCK_PINNED.slice(0, 3) : narrowDock ? DOCK_PINNED.slice(0, 5) : [...DOCK_PINNED];
     wins.forEach(w => { if (!order.includes(w.appId)) order.push(w.appId); });
     const active = WM.active();
     const apps = order.map(id => {
@@ -475,7 +482,7 @@
       const isActive = active && active.appId === id;
       return `<button class="dk-btn ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
     }).join('');
-    host.innerHTML = `<button class="dk-btn" data-act="start" data-tip="开始">${Icon.app('windows-color')}</button><span class="dk-sep"></span>${apps}<span class="dk-sep"></span><button class="dk-btn" data-act="taskview" data-tip="任务视图">${Icon.glyph('taskview')}</button><button class="dk-btn" data-act="recycle" data-tip="回收站">${Icon.app('recycle')}</button>`;
+    host.innerHTML = `<button class="dk-btn dk-start" data-act="start" data-tip="开始">${Icon.app('windows-color')}</button><span class="dk-sep dk-sep-start"></span><div class="dk-apps">${apps}</div><span class="dk-sep dk-sep-end"></span><button class="dk-btn dk-taskview" data-act="taskview" data-tip="任务视图">${Icon.glyph('taskview')}</button><button class="dk-btn dk-recycle" data-act="recycle" data-tip="回收站">${Icon.app('recycle')}</button>`;
     if ($('#start').classList.contains('open')) host.querySelector('[data-act="start"]').classList.add('open');
   }
 
@@ -924,6 +931,8 @@
       if (e.button !== 0 || e.target.closest('.dicon') || e.target.closest('.win')) return;
       closeAll(); closeCtx();
       select([]);
+      /* 触摸拖动用于滚动桌面，不画橡皮筋；框选保留给鼠标 / 触控板 */
+      if (e.pointerType === 'touch') return;
       const rb = $('#rubber');
       const sx = e.clientX, sy = e.clientY;
       let on = false;
@@ -987,39 +996,145 @@
     document.addEventListener('fs-change', renderDesktop);
   }
 
-  /* ---------------- 触屏（Win11 逻辑）：单击 = 左键选中，双击 = 打开，长按 = 右键菜单 ---------------- */
+  /* ---------------- 触屏（Win11 逻辑）：点按 = 选中/点击，双击 = 打开，长按 = 右键 ---------------- */
   function initTouch() {
-    const HOLD_MS = 520, MOVE_TOL = 10;
-    let timer = null, start = null;
+    const root = document.documentElement;
+    const coarse = matchMedia('(pointer: coarse)');
+    const syncInput = () => {
+      root.classList.toggle('touch-ui', coarse.matches || navigator.maxTouchPoints > 0);
+      root.classList.toggle('compact-ui', innerWidth <= 760);
+    };
+    syncInput();
+    coarse.addEventListener?.('change', syncInput);
+    addEventListener('resize', () => { syncInput(); renderDock(); });
+
+    const HOLD_MS = 500, MOVE_TOL = 12, DBL_MS = 330, DBL_DIST = 34;
+    let timer = null, start = null, lastTap = null;
 
     const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
     const clear = () => { if (timer) { clearTimeout(timer); timer = null; } start = null; };
-    // 长按触发右键后，吞掉随之而来的 click
-    const swallowNextClick = () => {
-      const onClick = e => { e.stopPropagation(); e.preventDefault(); document.removeEventListener('click', onClick, true); };
+    const swallowNextClick = (alsoDouble = false) => {
+      const block = e => { e.stopPropagation(); e.preventDefault(); };
+      const onClick = e => { block(e); document.removeEventListener('click', onClick, true); };
+      const onDouble = e => { block(e); document.removeEventListener('dblclick', onDouble, true); };
       document.addEventListener('click', onClick, true);
-      setTimeout(() => document.removeEventListener('click', onClick, true), 450);
+      if (alsoDouble) document.addEventListener('dblclick', onDouble, true);
+      setTimeout(() => {
+        document.removeEventListener('click', onClick, true);
+        document.removeEventListener('dblclick', onDouble, true);
+      }, 500);
+    };
+    const openContext = (x, y, target) => {
+      const t = document.elementFromPoint(x, y) || target;
+      if (!t || t.closest('input, textarea, .cd-editor, .np-editor')) return false;
+      const ev = new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, view: window,
+        clientX: x, clientY: y, button: 2, buttons: 2
+      });
+      t.dispatchEvent(ev);
+      /* preventDefault 或实际弹出自绘菜单都视为已处理 */
+      return ev.defaultPrevented || !!document.querySelector('.ctx');
     };
 
     document.addEventListener('pointerdown', e => {
       if (!isTouch(e) || lockShown()) return;
       clear();
-      start = { x: e.clientX, y: e.clientY, target: e.target };
+      start = { x: e.clientX, y: e.clientY, target: e.target, id: e.pointerId, time: performance.now() };
       timer = setTimeout(() => {
         timer = null;
-        const t = document.elementFromPoint(start.x, start.y) || start.target;
-        swallowNextClick();
-        t.dispatchEvent(new MouseEvent('contextmenu', {
-          bubbles: true, cancelable: true, view: window,
-          clientX: start.x, clientY: start.y, button: 2, buttons: 2
-        }));
+        if (!start) return;
+        /* 可长按选择文本的编辑区、游戏画布、地图不弹系统右键 */
+        if (start.target.closest('input, textarea, .cd-editor, .np-editor, canvas, .fz-pad, .mc-touch')) return;
+        if (openContext(start.x, start.y, start.target) !== false) {
+          if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) { /* 不支持振动 */ } }
+          swallowNextClick();
+          const ring = $('#touch-ring');
+          if (ring) {
+            ring.style.left = start.x + 'px'; ring.style.top = start.y + 'px';
+            ring.classList.remove('run'); void ring.offsetWidth; ring.classList.add('run');
+          }
+        }
       }, HOLD_MS);
     }, true);
     document.addEventListener('pointermove', e => {
-      if (start && isTouch(e) && Math.hypot(e.clientX - start.x, e.clientY - start.y) > MOVE_TOL) clear();
+      if (start && e.pointerId === start.id && isTouch(e) && Math.hypot(e.clientX - start.x, e.clientY - start.y) > MOVE_TOL) clear();
     }, true);
-    document.addEventListener('pointerup', clear, true);
+    document.addEventListener('pointerup', e => {
+      if (!start || e.pointerId !== start.id) return;
+      const tap = start; clear();
+      if (performance.now() - (tap.time || 0) > 900) return;
+      const now = performance.now();
+      const ic = tap.target.closest?.('.dicon, .ex-row, .ex-grid-item, .ex-tile');
+      const isOpenable = ic && !ic.hasAttribute('data-trash');
+      /* 第一次点按可能触发选中并重绘，因此用稳定标识而不是 DOM 节点判断同一项目 */
+      const key = ic ? (ic.dataset.id || (ic.dataset.name + '|' + ($('.ex-address')?.textContent || ''))) : '';
+      if (isOpenable && lastTap && lastTap.key === key && now - lastTap.t < DBL_MS && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < DBL_DIST) {
+        lastTap = null;
+        /* 再阻止浏览器生成的原生 click / dblclick，避免重复打开或重复前进 */
+        ic.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window, clientX: tap.x, clientY: tap.y }));
+        swallowNextClick(true);
+      } else if (isOpenable) {
+        lastTap = { key, t: now, x: tap.x, y: tap.y };
+      }
+    }, true);
     document.addEventListener('pointercancel', clear, true);
+
+    // 双指轻点 = 右键；双指滚动交给原生 overflow / touch-action
+    const touches = new Map();
+    document.addEventListener('pointerdown', e => {
+      if (!isTouch(e) || lockShown()) return;
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
+      if (touches.size === 2) clear();
+    }, true);
+    document.addEventListener('pointerup', e => {
+      const was = touches.get(e.pointerId);
+      touches.delete(e.pointerId);
+      if (!was) return;
+      if (touches.size === 1 && performance.now() - was.t < 260) {
+        const other = [...touches.values()][0];
+        if (other && performance.now() - other.t < 400 && Math.hypot(was.x - other.x, was.y - other.y) < 80) {
+          openContext((was.x + other.x) / 2, (was.y + other.y) / 2, e.target);
+          swallowNextClick();
+        }
+      }
+    }, true);
+    document.addEventListener('pointercancel', e => touches.delete(e.pointerId), true);
+
+    // 软键盘弹出时压缩工作区，避免输入框和窗口底部被遮住
+    const vv = visualViewport;
+    let kbWin = null, kbPrev = null;
+    const onViewport = () => {
+      const inset = vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
+      root.style.setProperty('--kbd-inset', inset + 'px');
+      root.classList.toggle('keyboard-open', inset > 120);
+      const w = WM.active();
+      if (w && inset > 120) {
+        if (kbWin !== w) { kbWin = w; kbPrev = { ...w.rect }; }
+        const ae = document.activeElement;
+        if (ae && w.contentEl.contains(ae)) {
+          setTimeout(() => { try { ae.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) { /* ignore */ } }, 120);
+        }
+        WM.setRect(w, { x: w.rect.x, y: w.rect.y, width: w.rect.width, height: Math.max(240, innerHeight - inset - cssDock() - w.rect.y) });
+      } else if (inset <= 120 && kbWin) {
+        if (WM.get(kbWin.id)) {
+          const a = { w: innerWidth, h: innerHeight - cssDock() };
+          if (kbWin.maximized) WM.setRect(kbWin, { x: 0, y: 0, width: a.w, height: a.h });
+          else if (kbWin.snapped) WM.applySnap(kbWin, kbWin.snapped);
+          else if (kbPrev) WM.setRect(kbWin, kbPrev);
+        }
+        kbWin = null; kbPrev = null;
+      }
+      clearTimeout(window.__vvRz);
+      window.__vvRz = setTimeout(Wallpaper.render, 180);
+    };
+    const cssDock = () => {
+      const layer = $('#windows');
+      const b = layer && parseFloat(getComputedStyle(layer).bottom);
+      return Number.isFinite(b) ? b : 76;
+    };
+    vv?.addEventListener('resize', onViewport);
+    vv?.addEventListener('scroll', onViewport);
+    onViewport();
   }
 
   /* ---------------- 全局 ---------------- */
