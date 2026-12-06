@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: windows11-pro
+    name: windows11pro
     runtime: static
     buildCommand: ""
     staticPublishPath: .
