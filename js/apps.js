@@ -8,6 +8,10 @@
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   /* ======================= 虚拟文件系统 ======================= */
+  const USER = 'Jack';
+  const p2 = n => String(n).padStart(2, '0');
+  const nowStr = () => { const d = new Date(); return `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+  const userDir = () => FS['C:'].children['用户'].children[USER];
   const TYPE_LABEL = { folder: '文件夹', txt: '文本文档', doc: 'Microsoft Word 文档', xls: 'Microsoft Excel 工作表', img: 'JPEG 图像', zip: '压缩文件', drive: '本地磁盘' };
   const f = (kind, modified, size, extra) => Object.assign({ type: 'file', kind, modified, size }, extra || {});
   const d = (children, modified) => ({ type: 'folder', modified: modified || '2026/11/20 09:12', children });
@@ -18,7 +22,7 @@
         'Windows': d({}),
         'Program Files': d({ 'Microsoft Office': d({}), 'Windows NT': d({}) }),
         '用户': d({
-          'Administrator': d({
+          [USER]: d({
             '桌面': d({}),
             '文档': d({
               '季度经营报告.docx': f('doc', '2026/12/01 16:20', '248 KB'),
@@ -75,8 +79,8 @@
     })(FS['C:'], ['C:']);
     return out;
   }
-  const RECENT = allFiles().filter(x => x.node.type === 'file').sort((a, b) => (b.node.modified > a.node.modified ? 1 : -1)).slice(0, 7);
-  const IMAGES = allFiles().filter(x => x.node.kind === 'img');
+  const recentFiles = () => allFiles().filter(x => x.node.type === 'file').sort((a, b) => (b.node.modified > a.node.modified ? 1 : -1)).slice(0, 7);
+  const imageFiles = () => allFiles().filter(x => x.node.kind === 'img');
 
   /* ======================= 文件资源管理器 ======================= */
   function createExplorer(opts) {
@@ -250,14 +254,14 @@
       if (node.type === 'thispc') { if (FS[name]) go([name]); return; }
       let item = node.children && node.children[name];
       if (!item) {
-        const pool = node.type === 'home' ? RECENT : node.type === 'gallery' ? IMAGES : [];
+        const pool = node.type === 'home' ? recentFiles() : node.type === 'gallery' ? imageFiles() : [];
         const hit = pool.find(x => x.name === name);
         if (hit) item = hit.node;
       }
       if (!item) return;
       if (item.type === 'folder') go(p.concat(name));
       else if (item.kind === 'txt') Apps.notepad.create({ name, text: item.text || '' });
-      else if (item.kind === 'img') Apps.photos.create({ name });
+      else if (item.kind === 'img') Apps.photos.create({ name, src: item.dataUrl });
       else Shell.toast('Windows', `没有可用于打开“${name}”的应用。`);
     }
 
@@ -344,13 +348,13 @@
       if (!node) { list.innerHTML = '<div class="ex-empty">此位置不可用。</div>'; return; }
 
       if (node.type === 'home') {
-        const quick = [['桌面', 'C:|用户|Administrator|桌面'], ['文档', 'C:|用户|Administrator|文档'], ['下载', 'C:|用户|Administrator|下载'], ['图片', 'C:|用户|Administrator|图片'], ['音乐', 'C:|用户|Administrator|音乐'], ['视频', 'C:|用户|Administrator|视频']];
+        const quick = ['桌面', '文档', '下载', '图片', '音乐', '视频'].map(n => [n, ['C:', '用户', USER, n].join('|')]);
         html += `<div class="ex-section">快速访问</div><div class="ex-tiles">${quick.map(([n, pt]) => `<div class="ex-tile" data-name="${n}" data-path="${pt}">${Icon.html('folder', 48)}<div class="tx"><div class="t">${n}</div><div class="s">本地</div></div></div>`).join('')}</div>`;
         html += `<div class="ex-section">最近使用的文件</div>`;
         html += `<div class="ex-head"><div class="h">名称</div><div class="h">修改日期</div><div class="h">类型</div><div class="h">大小</div></div>`;
-        html += RECENT.map(x => `<div class="ex-row" data-name="${esc(x.name)}">${rowCells(x.name, x.node)}</div>`).join('');
+        html += recentFiles().map(x => `<div class="ex-row" data-name="${esc(x.name)}">${rowCells(x.name, x.node)}</div>`).join('');
       } else if (node.type === 'gallery') {
-        html += `<div class="ex-section">图片</div><div class="ex-grid">${IMAGES.map(x => `<div class="ex-grid-item" data-name="${esc(x.name)}">${Icon.html('img', 48)}<span>${esc(x.name)}</span></div>`).join('')}</div>`;
+        html += `<div class="ex-section">图片</div><div class="ex-grid">${imageFiles().map(x => `<div class="ex-grid-item" data-name="${esc(x.name)}">${Icon.html('img', 48)}<span>${esc(x.name)}</span></div>`).join('')}</div>`;
       } else if (node.type === 'thispc') {
         html += `<div class="ex-section">设备和驱动器</div><div class="ex-tiles">${Object.entries(FS).filter(([, v]) => v.type === 'drive').map(([k, v]) => {
           const pct = Math.round(v.used / v.total * 100);
@@ -411,7 +415,7 @@
 
     function renderStatus() {
       const node = resolve(tab().path);
-      const total = node && node.children ? Object.keys(node.children).length : (node && node.type === 'home' ? RECENT.length : 0);
+      const total = node && node.children ? Object.keys(node.children).length : (node && node.type === 'home' ? recentFiles().length : 0);
       w.q('.ex-status').innerHTML = `<span>${total} 个项目${st.sel.size ? ` · 已选择 ${st.sel.size} 项` : ''}</span><span class="sp"></span>
         <button class="view-btn ${st.view === 'details' ? 'on' : ''}" data-view="details" data-tip="详细信息">${Icon.glyph('details')}</button>
         <button class="view-btn ${st.view === 'grid' ? 'on' : ''}" data-view="grid" data-tip="大图标">${Icon.glyph('grid')}</button>`;
@@ -459,7 +463,7 @@
     bluetooth: [['蓝牙', '已关闭', 'bluetooth'], ['设备', '鼠标、键盘、笔、音频设备', 'drive'], ['打印机和扫描仪', '未安装打印机', 'image']],
     network: [['WLAN', '已连接：Office-5G', 'wifi'], ['以太网', '未连接', 'drive'], ['VPN', '添加 VPN 连接', 'lock'], ['移动热点', '已关闭', 'cast']],
     apps: [['已安装的应用', '24 个应用', 'apps'], ['默认应用', '为文件和链接设置默认值', 'doc'], ['可选功能', '添加或删除 Windows 功能', 'plus']],
-    accounts: [['你的信息', 'Administrator', 'user'], ['电子邮件和帐户', 'Microsoft 帐户', 'mail'], ['登录选项', 'Windows Hello、密码', 'lock']],
+    accounts: [['你的信息', USER, 'user'], ['电子邮件和帐户', 'jack@outlook.com', 'mail'], ['登录选项', 'Windows Hello、密码', 'lock']],
     time: [['日期和时间', '2026/12/4 星期五', 'clock'], ['语言和区域', '中文（简体，中国）', 'globe'], ['附加时钟', '未添加', 'plus']],
     gaming: [['游戏栏', '已开启', 'play'], ['捕获', '截图和录屏位置', 'camera'], ['游戏模式', '已开启', 'star']],
     accessibility: [['视觉', '文本大小、对比度、讲述人', 'eye'], ['听觉', '音频、字幕', 'volume'], ['交互', '鼠标、键盘、语音', 'accessibility']],
@@ -476,7 +480,7 @@
       appId: 'settings', title: '设置', icon: 'settings', width: 1000, height: 660, minWidth: 640, minHeight: 420,
       content: `<div class="set">
         <div class="set-side">
-          <div class="set-profile"><div class="avatar">A</div><div><div class="nm">Administrator</div><div class="em">Microsoft 帐户</div></div></div>
+          <div class="set-profile"><div class="avatar">J</div><div><div class="nm">${USER}</div><div class="em">jack@outlook.com</div></div></div>
           <div class="set-search">${Icon.glyph('search')}<input placeholder="查找设置"></div>
           <div class="set-nav"></div>
         </div>
@@ -626,7 +630,7 @@
       onMount(w, root) {
         w.tabsEl.innerHTML = `<div class="wtab active">${Icon.html('terminal', 16).replace('<svg', '<svg class="ficon"')}<span class="tt">Windows PowerShell</span><span class="x">${Icon.glyph('close')}</span></div><button class="wtab-new">${Icon.glyph('plus')}</button>`;
         const box = root.querySelector('.wt-scroll'), out = root.querySelector('.wt-out'), ps = root.querySelector('.ps'), inp = root.querySelector('input');
-        const cwd = ['C:', 'Users', 'Administrator'];
+        const cwd = ['C:', 'Users', USER];
         const prompt = () => `PS ${cwd.join('\\')}> `;
         const print = (t, cls) => { const d = document.createElement('div'); d.className = 'wt-line' + (cls ? ' ' + cls : ''); d.textContent = t; out.appendChild(d); box.scrollTop = box.scrollHeight; };
         const banner = () => {
@@ -658,7 +662,7 @@
           clear: () => { out.innerHTML = ''; },
           echo: a => print(a || ''),
           ver: () => print('Microsoft Windows [版本 10.0.26100.2033]'),
-          whoami: () => print('desktop-win11\\administrator'),
+          whoami: () => print('desktop-win11\\' + USER.toLowerCase()),
           date: () => print(new Date().toLocaleString('zh-CN', { dateStyle: 'full', timeStyle: 'medium' })),
           ipconfig: () => {
             print('Windows IP 配置\n');
@@ -668,8 +672,10 @@
             print('   默认网关. . . . . . . . . . . . . : 192.168.1.1\n');
           },
           start: a => {
-            const map = { explorer: 'explorer', settings: 'settings', notepad: 'notepad', calc: 'calculator', calculator: 'calculator', msedge: 'edge', edge: 'edge', terminal: 'terminal' };
-            if (map[(a || '').toLowerCase()]) WM.openApp(map[a.toLowerCase()]);
+            const k = (a || '').toLowerCase();
+            const alias = { calc: 'calculator', msedge: 'edge', explorer: 'explorer' };
+            const id = alias[k] || k;
+            if (window.Apps && window.Apps[id]) WM.openApp(id);
             else print('无法启动“' + (a || '') + '”。');
           }
         };
@@ -813,6 +819,16 @@
         const W = 640, H = 400;
         cv.width = W; cv.height = H;
         const c = cv.getContext('2d');
+        if (opts.src) {
+          const im = new Image();
+          im.onload = () => {
+            const k = Math.min(W / im.width, H / im.height);
+            c.fillStyle = '#0b0b0b'; c.fillRect(0, 0, W, H);
+            c.drawImage(im, (W - im.width * k) / 2, (H - im.height * k) / 2, im.width * k, im.height * k);
+          };
+          im.src = opts.src;
+          return;
+        }
         const g = c.createLinearGradient(0, 0, W, H);
         g.addColorStop(0, `hsl(${hue},70%,28%)`);
         g.addColorStop(1, `hsl(${(hue + 60) % 360},75%,12%)`);
@@ -839,6 +855,751 @@
     });
   }
 
+  /* ======================= Microsoft Store ======================= */
+  const STORE_ITEMS = [
+    { id: 'edge', name: 'Microsoft Edge', icon: 'edge', cat: '应用', dev: 'Microsoft Corporation', rating: 4.6, size: '128 MB', desc: '快速、安全的浏览器，内置 Copilot、阅读模式与垂直标签页。' },
+    { id: 'photos', name: '照片', icon: 'photos', cat: '应用', dev: 'Microsoft Corporation', rating: 4.4, size: '86 MB', desc: '查看、裁剪与整理你的照片和视频，支持 iCloud 同步。' },
+    { id: 'notepad', name: '记事本', icon: 'notepad', cat: '应用', dev: 'Microsoft Corporation', rating: 4.5, size: '24 MB', desc: '轻量文本编辑器，支持标签页、自动保存与拼写检查。' },
+    { id: 'calculator', name: '计算器', icon: 'calculator', cat: '应用', dev: 'Microsoft Corporation', rating: 4.7, size: '18 MB', desc: '标准、科学、程序员与日期计算，并保留计算历史记录。' },
+    { id: 'terminal', name: '终端', icon: 'terminal', cat: '应用', dev: 'Microsoft Corporation', rating: 4.8, size: '42 MB', desc: '在一个窗口中运行 PowerShell、命令提示符与 WSL。' },
+    { id: 'clock', name: '时钟', icon: 'clock', cat: '应用', dev: 'Microsoft Corporation', rating: 4.5, size: '30 MB', desc: '焦点时段、计时器、闹钟、秒表与世界时钟。' },
+    { id: 'paint', name: '画图', icon: 'paint', cat: '应用', dev: 'Microsoft Corporation', rating: 4.3, size: '64 MB', desc: '用画笔、形状与颜色创作，作品可直接保存到图片文件夹。' },
+    { id: 'camera', name: '相机', icon: 'camera', cat: '应用', dev: 'Microsoft Corporation', rating: 4.1, size: '36 MB', desc: '拍照并保存到图片文件夹，支持镜像与定时拍摄。' },
+    { id: 'mail', name: '邮件', icon: 'mail', cat: '应用', dev: 'Microsoft Corporation', rating: 4.2, size: '72 MB', desc: '管理多个邮箱账户，收发、回复与整理邮件。' },
+    { id: 'calendar', name: '日历', icon: 'calendar', cat: '应用', dev: 'Microsoft Corporation', rating: 4.4, size: '54 MB', desc: '按月查看日程，快速添加事件并与邮件联动。' },
+    { id: 'todo', name: 'Microsoft To Do', icon: 'todo', cat: '应用', dev: 'Microsoft Corporation', rating: 4.6, size: '48 MB', desc: '用“我的一天”规划任务，重要事项加星标。' },
+    { id: 'notes', name: '便签', icon: 'notes', cat: '应用', dev: 'Microsoft Corporation', rating: 4.5, size: '22 MB', desc: '随手记录灵感，支持多种便签颜色。' },
+    { id: 'weather', name: '天气', icon: 'weather', cat: '应用', dev: 'Microsoft Corporation', rating: 4.4, size: '40 MB', desc: '逐小时预报、10 天趋势与多城市切换。' },
+    { id: 'music', name: '音乐', icon: 'music', cat: '应用', dev: 'Microsoft Corporation', rating: 4.2, size: '58 MB', desc: '本地音乐播放，支持播放列表与进度控制。' },
+    { id: 'chat', name: '聊天', icon: 'chat', cat: '应用', dev: 'Microsoft Corporation', rating: 4.3, size: '96 MB', desc: '与同事和好友即时沟通，支持会话与未读提醒。' },
+    { id: 'code', name: 'Visual Studio Code', icon: 'code', cat: '应用', dev: 'Microsoft Corporation', rating: 4.8, size: '210 MB', desc: '轻量代码编辑器，支持扩展、调试与 Git。' },
+    { id: 'map', name: '地图', icon: 'map', cat: '应用', dev: 'Microsoft Corporation', rating: 4.0, size: '88 MB', desc: '路线规划、实时路况与离线地图。' },
+    { id: 'video', name: '电影和电视', icon: 'video', cat: '应用', dev: 'Microsoft Corporation', rating: 4.1, size: '74 MB', desc: '播放本地视频与购买的电影。' },
+    { id: 'xbox', name: 'Xbox 应用', icon: 'xbox', cat: '游戏', dev: 'Microsoft Corporation', rating: 4.3, size: '180 MB', desc: 'Xbox 主机伴侣：游戏库、成就与远程游玩。' },
+    { id: 'solitaire', name: 'Microsoft Solitaire Collection', icon: 'cards', cat: '游戏', dev: 'Microsoft Corporation', rating: 4.6, size: '120 MB', desc: '经典纸牌合集：纸牌、空当接龙与蜘蛛纸牌。' },
+    { id: 'minecraft', name: 'Minecraft 启动器', icon: 'gamepad', cat: '游戏', dev: 'Mojang Studios', rating: 4.5, size: '320 MB', desc: '启动 Minecraft 并管理版本与资源包。' },
+    { id: 'forza', name: 'Forza Horizon 5', icon: 'gamepad', cat: '游戏', dev: 'Xbox Game Studios', rating: 4.7, size: '128 GB', desc: '开放世界赛车冒险，驰骋墨西哥多彩地貌。' }
+  ];
+  let STORE_INSTALLED = new Set();
+
+  function createStore() {
+    STORE_INSTALLED = new Set(STORE_ITEMS.filter(i => window.Apps && window.Apps[i.id]).map(i => i.id));
+    return WM.create({
+      appId: 'store', title: 'Microsoft Store', icon: 'store', width: 1020, height: 660, minWidth: 620, minHeight: 420,
+      content: `<div class="store">
+        <div class="store-side"></div>
+        <div class="store-main">
+          <div class="store-top">
+            <button class="icon-btn" data-back="1" data-tip="后退" hidden>${Icon.glyph('arrow-left')}</button>
+            <div class="store-search">${Icon.glyph('search')}<input placeholder="搜索应用、游戏和电影"></div>
+            <span class="sp" style="flex:1"></span>
+            <button class="icon-btn" data-tip="库" data-lib="1">${Icon.glyph('download')}</button>
+          </div>
+          <div class="store-body"></div>
+        </div>
+      </div>`,
+      onMount(w, root) {
+        const TABS = [['home', '精选', 'star'], ['apps', '应用', 'apps'], ['games', '游戏', 'play'], ['lib', '库', 'download']];
+        let tab = 'home', detail = null, q = '';
+        const side = root.querySelector('.store-side'), body = root.querySelector('.store-body'), back = root.querySelector('[data-back]');
+        const inp = root.querySelector('.store-search input');
+
+        const card = it => `<div class="store-card" data-item="${it.id}">${Icon.app(it.icon)}<div class="tx"><div class="t">${esc(it.name)}</div><div class="s">${esc(it.dev)}</div></div><span class="st">${STORE_INSTALLED.has(it.id) ? '已安装' : '获取'}</span></div>`;
+        const grid = list => `<div class="store-grid">${list.map(card).join('')}</div>`;
+
+        const render = () => {
+          side.innerHTML = TABS.map(([id, name, ic]) => `<div class="store-tab ${tab === id ? 'sel' : ''}" data-tab="${id}">${Icon.glyph(ic)}<span>${name}</span></div>`).join('');
+          back.hidden = !detail;
+          if (detail) {
+            const it = detail, inst = STORE_INSTALLED.has(it.id);
+            body.innerHTML = `<div class="store-detail">
+              <div class="store-dhead">${Icon.app(it.icon)}<div><h2>${esc(it.name)}</h2><div class="s">${esc(it.dev)} · ${it.cat}</div>
+                <div style="margin-top:12px;display:flex;align-items:center;gap:10px">
+                  <button class="btn accent" data-get="${it.id}">${inst ? '打开' : '获取'}</button>
+                  <div class="store-prog" hidden><i style="width:0%"></i></div>
+                </div></div></div>
+              <div class="store-meta"><div>评分<b>${it.rating} ★</b></div><div>大小<b>${it.size}</b></div><div>类别<b>${it.cat}</b></div><div>年龄分级<b>3+</b></div></div>
+              <div class="store-shots"><div class="store-shot" style="background:linear-gradient(135deg,#0b4fa8,#4cc2ff)"></div><div class="store-shot" style="background:linear-gradient(135deg,#3b3e8f,#7b5cff)"></div><div class="store-shot" style="background:linear-gradient(135deg,#107c10,#5ae0a0)"></div></div>
+              <div class="store-h">简介</div><div class="store-desc">${esc(it.desc)}</div>
+            </div>`;
+            return;
+          }
+          let list = STORE_ITEMS;
+          if (q) list = list.filter(i => (i.name + i.dev + i.desc).toLowerCase().includes(q));
+          else if (tab === 'apps') list = list.filter(i => i.cat === '应用');
+          else if (tab === 'games') list = list.filter(i => i.cat === '游戏');
+          else if (tab === 'lib') list = list.filter(i => STORE_INSTALLED.has(i.id));
+          if (q) { body.innerHTML = `<div class="store-h">“${esc(q)}”的搜索结果（${list.length}）</div>` + (list.length ? grid(list) : '<div class="app-empty">未找到匹配的应用。</div>'); return; }
+          if (tab === 'home') {
+            const hero = STORE_ITEMS[0];
+            body.innerHTML = `<div class="store-hero"><h2>${esc(hero.name)}</h2><p>${esc(hero.desc)}</p><button class="btn" data-item="${hero.id}">了解详情</button></div>
+              <div class="store-h">为你推荐</div>${grid(list.slice(0, 6))}
+              <div class="store-h">热门游戏</div>${grid(STORE_ITEMS.filter(i => i.cat === '游戏'))}`;
+          } else if (tab === 'lib') {
+            body.innerHTML = `<div class="store-h">已安装（${list.length}）</div>` + (list.length ? grid(list) : '<div class="app-empty">尚未安装任何应用。</div>');
+          } else {
+            body.innerHTML = `<div class="store-h">${tab === 'apps' ? '应用' : '游戏'}（${list.length}）</div>${grid(list)}`;
+          }
+        };
+
+        side.addEventListener('click', e => {
+          const t = e.target.closest('[data-tab]');
+          if (t) { tab = t.dataset.tab; detail = null; q = ''; inp.value = ''; render(); }
+        });
+        back.addEventListener('click', () => { detail = null; render(); });
+        root.querySelector('[data-lib]').addEventListener('click', () => { tab = 'lib'; detail = null; render(); });
+        inp.addEventListener('input', () => { q = inp.value.trim().toLowerCase(); detail = null; render(); });
+        body.addEventListener('click', e => {
+          const it = e.target.closest('[data-item]');
+          if (it) { detail = STORE_ITEMS.find(x => x.id === it.dataset.item); render(); return; }
+          const get = e.target.closest('[data-get]');
+          if (get) {
+            const id = get.dataset.get, item = STORE_ITEMS.find(x => x.id === id);
+            if (STORE_INSTALLED.has(id)) {
+              if (window.Apps && window.Apps[id]) WM.openApp(id); else Shell.toast('Microsoft Store', `“${item.name}”为商店演示条目，暂无可打开的窗口。`);
+              return;
+            }
+            const bar = body.querySelector('.store-prog'), fill = bar.firstElementChild;
+            get.disabled = true; get.textContent = '正在下载…'; bar.hidden = false;
+            let p = 0;
+            const iv = setInterval(() => {
+              p += 8 + Math.round(Math.random() * 12);
+              fill.style.width = Math.min(100, p) + '%';
+              if (p >= 100) {
+                clearInterval(iv);
+                STORE_INSTALLED.add(id);
+                Shell.toast('Microsoft Store', `“${item.name}”安装完成`);
+                render();
+              }
+            }, 180);
+          }
+        });
+        render();
+      }
+    });
+  }
+
+  /* ======================= 画图 ======================= */
+  const PT_COLORS = ['#000000', '#ffffff', '#e5484d', '#f7630c', '#ffc83d', '#107c10', '#038387', '#0078d4', '#8764b8', '#c30052', '#7a7574', '#8b5cf6'];
+  function createPaint() {
+    return WM.create({
+      appId: 'paint', title: '画图', icon: 'paint', width: 980, height: 640, minWidth: 620, minHeight: 420,
+      content: `<div class="pt">
+        <div class="pt-bar">
+          ${[['brush', '画笔', 'brush'], ['eraser', '橡皮擦', 'eraser'], ['line', '直线', 'line'], ['rect', '矩形', 'square'], ['ellipse', '椭圆', 'circle']].map(([id, tip, ic], i) => `<button class="pt-tool ${i ? '' : 'sel'}" data-tool="${id}" data-tip="${tip}">${Icon.glyph(ic)}</button>`).join('')}
+          <span class="pt-sep"></span>
+          <div class="pt-colors">${PT_COLORS.map((c, i) => `<div class="pt-color ${i ? '' : 'sel'}" data-c="${c}" style="background:${c}"></div>`).join('')}</div>
+          <span class="pt-sep"></span>
+          <input type="range" class="w11 pt-size" min="1" max="40" value="6" data-tip="笔刷大小">
+          <span class="pt-sep"></span>
+          <button class="icon-btn" data-act="undo" data-tip="撤销">${Icon.glyph('undo')}</button>
+          <button class="icon-btn" data-act="clear" data-tip="清空画布">${Icon.glyph('trash')}</button>
+          <span style="flex:1"></span>
+          <button class="btn" data-act="save">${Icon.glyph('save')}<span>保存到图片</span></button>
+        </div>
+        <div class="pt-stage"><canvas></canvas></div>
+        <div class="pt-status"><span class="pos"></span><span class="sz"></span><span class="tool"></span></div>
+      </div>`,
+      onMount(w, root) {
+        const stage = root.querySelector('.pt-stage'), cv = root.querySelector('canvas'), c = cv.getContext('2d');
+        const size = root.querySelector('.pt-size'), posEl = root.querySelector('.pos'), szEl = root.querySelector('.sz'), toolEl = root.querySelector('.tool');
+        let tool = 'brush', color = PT_COLORS[0], drawing = false, sx = 0, sy = 0, snap = null;
+        const undo = [];
+
+        const r0 = stage.getBoundingClientRect();
+        cv.width = Math.max(240, Math.floor(r0.width - 24));
+        cv.height = Math.max(160, Math.floor(r0.height - 24));
+        cv.style.width = cv.width + 'px'; cv.style.height = cv.height + 'px';
+        c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+        szEl.textContent = `${cv.width} × ${cv.height} 像素`;
+        toolEl.textContent = '画笔';
+
+        const at = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+        const push = () => { undo.push(c.getImageData(0, 0, cv.width, cv.height)); if (undo.length > 20) undo.shift(); };
+        const style = () => { c.lineCap = 'round'; c.lineJoin = 'round'; c.lineWidth = +size.value; c.strokeStyle = tool === 'eraser' ? '#ffffff' : color; };
+
+        cv.addEventListener('pointerdown', e => {
+          if (e.button !== 0) return;
+          cv.setPointerCapture(e.pointerId);
+          push();
+          const p = at(e); sx = p.x; sy = p.y; drawing = true;
+          if (tool === 'brush' || tool === 'eraser') { style(); c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x + .01, p.y + .01); c.stroke(); }
+          else snap = c.getImageData(0, 0, cv.width, cv.height);
+        });
+        cv.addEventListener('pointermove', e => {
+          const p = at(e);
+          posEl.textContent = `${Math.round(p.x)}, ${Math.round(p.y)}`;
+          if (!drawing) return;
+          style();
+          if (tool === 'brush' || tool === 'eraser') { c.lineTo(p.x, p.y); c.stroke(); return; }
+          c.putImageData(snap, 0, 0);
+          c.beginPath();
+          if (tool === 'line') { c.moveTo(sx, sy); c.lineTo(p.x, p.y); }
+          else if (tool === 'rect') c.rect(sx, sy, p.x - sx, p.y - sy);
+          else c.ellipse((sx + p.x) / 2, (sy + p.y) / 2, Math.abs(p.x - sx) / 2, Math.abs(p.y - sy) / 2, 0, 0, Math.PI * 2);
+          c.stroke();
+        });
+        const end = () => { drawing = false; snap = null; };
+        cv.addEventListener('pointerup', end);
+        cv.addEventListener('pointercancel', end);
+        cv.addEventListener('pointerleave', () => { posEl.textContent = ''; });
+
+        const syncSize = () => size.style.setProperty('--p', (size.value / 40 * 100) + '%');
+        size.addEventListener('input', syncSize); syncSize();
+
+        root.querySelector('.pt-bar').addEventListener('click', e => {
+          const t = e.target.closest('[data-tool]');
+          if (t) { tool = t.dataset.tool; root.querySelectorAll('.pt-tool').forEach(b => b.classList.toggle('sel', b === t)); toolEl.textContent = t.dataset.tip; return; }
+          const col = e.target.closest('[data-c]');
+          if (col) { color = col.dataset.c; root.querySelectorAll('.pt-color').forEach(b => b.classList.toggle('sel', b === col)); if (tool === 'eraser') root.querySelector('[data-tool="brush"]').click(); return; }
+          const act = e.target.closest('[data-act]');
+          if (!act) return;
+          if (act.dataset.act === 'undo') { const img = undo.pop(); if (img) c.putImageData(img, 0, 0); }
+          else if (act.dataset.act === 'clear') { push(); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); }
+          else if (act.dataset.act === 'save') {
+            const name = `画图_${nowStr().replace(/[\/: ]/g, '-')}.png`;
+            userDir().children['图片'].children[name] = f('img', nowStr(), '640 KB', { dataUrl: cv.toDataURL('image/png') });
+            Shell.toast('画图', `已保存到 图片\\${name}`);
+          }
+        });
+      }
+    });
+  }
+
+  /* ======================= 时钟 ======================= */
+  const CK_NAV = [['focus', '焦点时段', 'timer'], ['timer', '计时器', 'clock'], ['alarm', '闹钟', 'alarm'], ['sw', '秒表', 'stopwatch'], ['world', '世界时钟', 'globe']];
+  const CK_CITIES = [['北京', 8], ['东京', 9], ['伦敦', 0], ['纽约', -5], ['悉尼', 11], ['迪拜', 4]];
+  const CK_CIRC = 289;
+  function createClock() {
+    return WM.create({
+      appId: 'clock', title: '时钟', icon: 'clock', width: 880, height: 560, minWidth: 600, minHeight: 420,
+      content: `<div class="app"><div class="app-side"></div><div class="ck-main"></div></div>`,
+      onMount(w, root) {
+        const side = root.querySelector('.app-side'), main = root.querySelector('.ck-main');
+        let page = 'focus', ticks = 0;
+        const st = {
+          focus: { total: 1500, left: 1500, running: false, done: 0 },
+          timer: { total: 300, left: 300, running: false },
+          sw: { ms: 0, running: false, laps: [] },
+          alarms: [{ t: '07:00', l: '起床', on: true }, { t: '09:30', l: '周会提醒', on: false }, { t: '22:30', l: '休息', on: true }]
+        };
+        const mmss = s => `${p2(Math.floor(s / 60))}:${p2(Math.floor(s % 60))}`;
+        const fmtSw = ms => `${p2(Math.floor(ms / 60000))}:${p2(Math.floor(ms / 1000) % 60)}.${p2(Math.floor(ms / 10) % 100)}`;
+        const ring = (pct, inner) => `<div class="ck-ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="none" stroke="rgba(255,255,255,.1)" stroke-width="4"/><circle class="pr" cx="50" cy="50" r="46" fill="none" stroke="var(--accent-fill-default)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${Math.max(0, pct * CK_CIRC).toFixed(1)} ${CK_CIRC}"/></svg>${inner}</div>`;
+        const setRing = pct => { const c = main.querySelector('.pr'); if (c) c.setAttribute('stroke-dasharray', `${Math.max(0, pct * CK_CIRC).toFixed(1)} ${CK_CIRC}`); };
+
+        const render = () => {
+          side.innerHTML = CK_NAV.map(([id, name, ic]) => `<div class="app-nav-item ${page === id ? 'sel' : ''}" data-p="${id}">${Icon.glyph(ic)}<span>${name}</span></div>`).join('');
+          if (page === 'focus') {
+            const f = st.focus;
+            main.innerHTML = `${ring(f.left / f.total, `<div style="text-align:center;position:relative"><div class="val">${mmss(f.left)}</div><div class="lbl">已完成 ${f.done} 个时段</div></div>`)}
+              <div class="ck-row"><button class="btn accent" data-a="ftoggle">${f.running ? '暂停' : '开始'}</button><button class="btn" data-a="freset">重置</button></div>`;
+          } else if (page === 'timer') {
+            const t = st.timer;
+            main.innerHTML = `${ring(t.left / t.total, `<div class="val">${mmss(t.left)}</div>`)}
+              <div class="ck-row">${[1, 5, 10, 25].map(m => `<button class="btn" data-preset="${m}">${m} 分钟</button>`).join('')}</div>
+              <div class="ck-row"><button class="btn accent" data-a="ttoggle">${t.running ? '暂停' : '开始'}</button><button class="btn" data-a="treset">重置</button></div>`;
+          } else if (page === 'alarm') {
+            main.innerHTML = `<div class="ck-list">${st.alarms.map((a, i) => `<div class="ck-item"><div><div class="t">${a.t}</div><div class="s">${esc(a.l)}</div></div><span class="sp"></span><div class="switch ${a.on ? 'on' : ''}" data-alarm="${i}"></div></div>`).join('')}</div>
+              <div class="ck-row"><div class="textbox" style="width:132px"><input type="time" data-newtime value="08:00"></div><div class="textbox" style="width:190px"><input data-newlabel placeholder="闹钟名称"></div><button class="btn accent" data-a="addalarm">添加闹钟</button></div>`;
+          } else if (page === 'sw') {
+            const s = st.sw;
+            main.innerHTML = `<div class="ck-big">${fmtSw(s.ms)}</div>
+              <div class="ck-row"><button class="btn accent" data-a="stoggle">${s.running ? '暂停' : '开始'}</button><button class="btn" data-a="slap" ${s.running ? '' : 'disabled'}>圈</button><button class="btn" data-a="sreset">重置</button></div>
+              <div class="ck-list">${s.laps.map((l, i) => `<div class="ck-item"><div class="t" style="font-size:15px">${l}</div><span class="sp"></span><div class="s">第 ${s.laps.length - i} 圈</div></div>`).join('')}</div>`;
+          } else {
+            const now = new Date(), utc = now.getTime() + now.getTimezoneOffset() * 60000;
+            main.innerHTML = `<div class="ck-list">${CK_CITIES.map(([name, off]) => { const d = new Date(utc + off * 3600000); return `<div class="ck-item"><div><div class="t">${p2(d.getHours())}:${p2(d.getMinutes())}</div><div class="s">${name}</div></div><span class="sp"></span><div class="s">${d.getMonth() + 1}月${d.getDate()}日</div></div>`; }).join('')}</div>`;
+          }
+        };
+
+        main.addEventListener('click', e => {
+          const a = e.target.closest('[data-a]');
+          if (a) {
+            const k = a.dataset.a;
+            if (k === 'ftoggle') st.focus.running = !st.focus.running;
+            else if (k === 'freset') { st.focus.left = st.focus.total; st.focus.running = false; }
+            else if (k === 'ttoggle') st.timer.running = !st.timer.running;
+            else if (k === 'treset') { st.timer.left = st.timer.total; st.timer.running = false; }
+            else if (k === 'stoggle') st.sw.running = !st.sw.running;
+            else if (k === 'slap') st.sw.laps.unshift(fmtSw(st.sw.ms));
+            else if (k === 'sreset') { st.sw.ms = 0; st.sw.running = false; st.sw.laps = []; }
+            else if (k === 'addalarm') { const t = main.querySelector('[data-newtime]').value || '08:00'; const l = main.querySelector('[data-newlabel]').value.trim() || '闹钟'; st.alarms.push({ t, l, on: true }); }
+            render(); return;
+          }
+          const pre = e.target.closest('[data-preset]');
+          if (pre) { const m = +pre.dataset.preset; st.timer.total = st.timer.left = m * 60; st.timer.running = false; render(); return; }
+          const al = e.target.closest('[data-alarm]');
+          if (al) { const x = st.alarms[+al.dataset.alarm]; x.on = !x.on; render(); }
+        });
+        side.addEventListener('click', e => { const n = e.target.closest('[data-p]'); if (n) { page = n.dataset.p; render(); } });
+
+        let last = performance.now();
+        const iv = setInterval(() => {
+          const now = performance.now(), dt = (now - last) / 1000; last = now; ticks++;
+          let full = false;
+          if (st.focus.running) {
+            st.focus.left -= dt;
+            if (st.focus.left <= 0) { st.focus.left = st.focus.total; st.focus.running = false; st.focus.done++; Shell.toast('时钟', '焦点时段已完成，休息一下'); full = true; }
+          }
+          if (st.timer.running) {
+            st.timer.left -= dt;
+            if (st.timer.left <= 0) { st.timer.left = st.timer.total; st.timer.running = false; Shell.toast('时钟', '计时结束'); full = true; }
+          }
+          if (st.sw.running) st.sw.ms += dt * 1000;
+          if (full) { render(); return; }
+          if (page === 'focus') { const v = main.querySelector('.ck-ring .val'); if (v) v.textContent = mmss(st.focus.left); setRing(st.focus.left / st.focus.total); }
+          else if (page === 'timer') { const v = main.querySelector('.ck-ring .val'); if (v) v.textContent = mmss(st.timer.left); setRing(st.timer.left / st.timer.total); }
+          else if (page === 'sw') { const b = main.querySelector('.ck-big'); if (b) b.textContent = fmtSw(st.sw.ms); }
+          else if (page === 'world' && ticks % 10 === 0) render();
+        }, 100);
+        w.onClose = () => clearInterval(iv);
+        render();
+      }
+    });
+  }
+
+  /* ======================= Microsoft To Do ======================= */
+  const TD_LISTS = [['day', '我的一天', 'sun'], ['important', '重要', 'star'], ['planned', '计划', 'calendar'], ['tasks', '任务', 'list'], ['done', '已完成', 'check']];
+  const TD_TASKS = [
+    { id: 1, title: '完成 Windows 11 桌面复刻', star: true, done: false, due: '今天' },
+    { id: 2, title: '核对标题栏与托盘像素', star: false, done: false, due: '今天' },
+    { id: 3, title: '补充深色主题细节', star: false, done: false, due: '明天' },
+    { id: 4, title: '准备周会演示材料', star: true, done: true, due: '昨天' }
+  ];
+  let tdSeq = 5;
+  function createTodo() {
+    return WM.create({
+      appId: 'todo', title: 'Microsoft To Do', icon: 'todo', width: 860, height: 580, minWidth: 560, minHeight: 400,
+      content: `<div class="app"><div class="app-side"></div><div class="td-main">
+        <div class="app-title"></div><div class="app-sub"></div>
+        <div class="td-add"><div class="textbox"><input placeholder="添加任务" data-new></div><button class="btn accent" data-add="1">添加</button></div>
+        <div class="td-list"></div>
+      </div></div>`,
+      onMount(w, root) {
+        let list = 'day';
+        const side = root.querySelector('.app-side'), listEl = root.querySelector('.td-list'), inp = root.querySelector('[data-new]');
+        const visible = id => TD_TASKS.filter(t => id === 'done' ? t.done : id === 'important' ? (t.star && !t.done) : id === 'planned' ? (!t.done && !!t.due) : id === 'day' ? (!t.done && (t.due === '今天' || t.star)) : !t.done);
+        const render = () => {
+          const name = TD_LISTS.find(l => l[0] === list)[1];
+          side.innerHTML = TD_LISTS.map(([id, nm, ic]) => `<div class="app-nav-item ${list === id ? 'sel' : ''}" data-l="${id}">${Icon.glyph(ic)}<span>${nm}</span><span class="cnt">${visible(id).length}</span></div>`).join('');
+          const d = new Date();
+          root.querySelector('.app-title').textContent = name;
+          root.querySelector('.app-sub').textContent = list === 'day' ? `${d.getMonth() + 1}月${d.getDate()}日 · ${['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][d.getDay()]}` : '';
+          const items = visible(list);
+          listEl.innerHTML = items.length ? items.map(t => `<div class="td-item ${t.done ? 'done' : ''}" data-id="${t.id}">
+            <div class="td-check" data-check="1">${Icon.glyph('check')}</div><span class="tt">${esc(t.title)}</span><span class="due">${t.due || ''}</span>
+            <button class="icon-btn star ${t.star ? 'on' : ''}" data-star="1" data-tip="标记为重要">${Icon.glyph(t.star ? 'star-fill' : 'star')}</button>
+            <button class="icon-btn" data-del="1" data-tip="删除">${Icon.glyph('trash')}</button></div>`).join('')
+            : '<div class="app-empty">这里没有任务</div>';
+        };
+        const add = () => {
+          const v = inp.value.trim(); if (!v) return;
+          TD_TASKS.unshift({ id: tdSeq++, title: v, star: list === 'important', done: false, due: list === 'planned' ? '明天' : '今天' });
+          inp.value = ''; render();
+        };
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+        root.querySelector('[data-add]').addEventListener('click', add);
+        listEl.addEventListener('click', e => {
+          const row = e.target.closest('.td-item'); if (!row) return;
+          const t = TD_TASKS.find(x => x.id === +row.dataset.id);
+          if (e.target.closest('[data-check]')) t.done = !t.done;
+          else if (e.target.closest('[data-star]')) t.star = !t.star;
+          else if (e.target.closest('[data-del]')) TD_TASKS.splice(TD_TASKS.indexOf(t), 1);
+          else return;
+          render();
+        });
+        side.addEventListener('click', e => { const n = e.target.closest('[data-l]'); if (n) { list = n.dataset.l; render(); } });
+        render();
+      }
+    });
+  }
+
+  /* ======================= 日历 ======================= */
+  const dayKey = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const EVENTS = {};
+  (function seedEvents() {
+    const d = new Date();
+    const k = off => dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() + off));
+    EVENTS[k(0)] = [{ t: '09:30', title: '团队周会' }, { t: '14:00', title: '设计评审' }];
+    EVENTS[k(1)] = [{ t: '10:00', title: '项目同步' }];
+    EVENTS[k(3)] = [{ t: '15:30', title: '客户演示' }];
+    EVENTS[k(-2)] = [{ t: '19:00', title: '健身' }];
+  })();
+  function createCalendar() {
+    return WM.create({
+      appId: 'calendar', title: '日历', icon: 'calendar', width: 960, height: 620, minWidth: 640, minHeight: 440,
+      content: `<div class="cal2">
+        <div class="cal2-main">
+          <div class="cal2-head"><span class="m"></span><span class="sp"></span>
+            <button class="btn" data-nav="0">今天</button>
+            <button class="icon-btn" data-nav="-1" data-tip="上个月">${Icon.glyph('chevron-up')}</button>
+            <button class="icon-btn" data-nav="1" data-tip="下个月">${Icon.glyph('chevron-down')}</button>
+          </div>
+          <div class="cal2-grid"></div>
+        </div>
+        <div class="cal2-side"></div>
+      </div>`,
+      onMount(w, root) {
+        const today = new Date();
+        let cur = new Date(today.getFullYear(), today.getMonth(), 1);
+        let sel = dayKey(today);
+        const grid = root.querySelector('.cal2-grid'), side = root.querySelector('.cal2-side'), mEl = root.querySelector('.m');
+        const WD = ['日', '一', '二', '三', '四', '五', '六'];
+        const render = () => {
+          const y = cur.getFullYear(), m = cur.getMonth();
+          mEl.textContent = `${y}年${m + 1}月`;
+          const first = new Date(y, m, 1).getDay(), dim = new Date(y, m + 1, 0).getDate(), prev = new Date(y, m, 0).getDate();
+          const cell = (d, out) => {
+            const key = out ? '' : dayKey(new Date(y, m, d)), evs = out ? [] : (EVENTS[key] || []);
+            return `<div class="cal2-day ${out ? 'out' : ''} ${key === dayKey(today) ? 'today' : ''} ${key && key === sel ? 'sel' : ''}" ${out ? '' : `data-d="${key}"`}><div class="n">${d}</div>${evs.slice(0, 3).map(e => `<div class="cal2-ev">${e.t} ${esc(e.title)}</div>`).join('')}</div>`;
+          };
+          let html = WD.map(x => `<div class="cal2-wd">${x}</div>`).join('');
+          for (let i = first - 1; i >= 0; i--) html += cell(prev - i, true);
+          for (let d = 1; d <= dim; d++) html += cell(d, false);
+          for (let i = 1, rest = (7 - ((first + dim) % 7)) % 7; i <= rest; i++) html += cell(i, true);
+          grid.innerHTML = html;
+          const [sy, sm, sd] = sel.split('-').map(Number);
+          const evs = (EVENTS[sel] || []).slice().sort((a, b) => a.t.localeCompare(b.t));
+          side.innerHTML = `<h3>${sy}年${sm}月${sd}日</h3>
+            ${evs.length ? evs.map((e, i) => `<div class="ck-item"><div><div class="t" style="font-size:15px">${e.t}</div><div class="s">${esc(e.title)}</div></div><span class="sp"></span><button class="icon-btn" data-del="${i}" data-tip="删除">${Icon.glyph('trash')}</button></div>`).join('') : '<div class="app-empty" style="padding:20px 0">当天没有日程</div>'}
+            <div class="cal2-form"><div class="textbox"><input data-et placeholder="事件名称"></div><div class="textbox"><input type="time" data-etime value="10:00"></div><button class="btn accent" data-add="1">添加事件</button></div>`;
+        };
+        root.querySelector('.cal2-head').addEventListener('click', e => {
+          const n = e.target.closest('[data-nav]'); if (!n) return;
+          const v = +n.dataset.nav;
+          if (v === 0) { cur = new Date(today.getFullYear(), today.getMonth(), 1); sel = dayKey(today); }
+          else cur = new Date(cur.getFullYear(), cur.getMonth() + v, 1);
+          render();
+        });
+        grid.addEventListener('click', e => { const d = e.target.closest('[data-d]'); if (d) { sel = d.dataset.d; render(); } });
+        side.addEventListener('click', e => {
+          if (e.target.closest('[data-add]')) {
+            const title = side.querySelector('[data-et]').value.trim(); if (!title) return;
+            (EVENTS[sel] = EVENTS[sel] || []).push({ t: side.querySelector('[data-etime]').value || '10:00', title });
+            render(); return;
+          }
+          const del = e.target.closest('[data-del]');
+          if (del) { EVENTS[sel].splice(+del.dataset.del, 1); render(); }
+        });
+        render();
+      }
+    });
+  }
+
+  /* ======================= 邮件 ======================= */
+  const MAIL_FOLDERS = [['inbox', '收件箱', 'mail'], ['sent', '已发送', 'send'], ['drafts', '草稿', 'doc'], ['trash', '已删除', 'trash']];
+  const MAIL = {
+    inbox: [
+      { id: 1, from: '设计团队', addr: 'design@contoso.com', subject: 'Windows 11 深色主题评审', body: 'Hi Jack，\n\n请查看深色主题规范，并在周四前反馈意见。\n\n主要变更：\n1. 标题栏恢复 Win11 右上角按钮\n2. 顶部菜单栏改为右下角托盘\n3. 新增睡眠 / 唤醒界面\n\n谢谢！', time: '09:12', unread: true },
+      { id: 2, from: 'Microsoft Store', addr: 'store@microsoft.com', subject: '你的应用有可用更新', body: '你好 Jack，\n\nMicrosoft Store 中有 3 个应用可更新。打开 Store 的“库”页面即可查看。\n\nMicrosoft Store 团队', time: '昨天', unread: true },
+      { id: 3, from: '日历邀请', addr: 'calendar@contoso.com', subject: '邀请：团队周会', body: '你已被邀请参加团队周会。\n\n时间：今天 09:30\n地点：线上会议\n\n可在日历中查看详情。', time: '昨天', unread: false }
+    ],
+    sent: [{ id: 4, from: '我', addr: 'jack@outlook.com', subject: 'Re: 桌面复刻进度', body: '进度正常，本周内完成全部改动并部署。', time: '周一', unread: false }],
+    drafts: [],
+    trash: []
+  };
+  let mailSeq = 10;
+  function createMail() {
+    return WM.create({
+      appId: 'mail', title: '邮件', icon: 'mail', width: 1040, height: 640, minWidth: 680, minHeight: 420,
+      content: `<div class="ml"><div class="ml-side"></div><div class="ml-list"></div><div class="ml-read"></div></div>`,
+      onMount(w, root) {
+        let folder = 'inbox', selId = MAIL.inbox[0].id, compose = false, reply = false;
+        const side = root.querySelector('.ml-side'), listEl = root.querySelector('.ml-list'), read = root.querySelector('.ml-read');
+        const cur = () => MAIL[folder];
+        const msg = () => cur().find(m => m.id === selId) || null;
+        const render = () => {
+          side.innerHTML = `<button class="btn accent" data-compose="1" style="margin:4px 4px 10px;justify-content:center">${Icon.glyph('pencil')}<span>撰写</span></button>` +
+            MAIL_FOLDERS.map(([id, name, ic]) => `<div class="app-nav-item ${folder === id && !compose ? 'sel' : ''}" data-f="${id}">${Icon.glyph(ic)}<span>${name}</span><span class="cnt">${MAIL[id].length || ''}</span></div>`).join('');
+          const items = cur();
+          listEl.innerHTML = items.length ? items.map(m => `<div class="ml-item ${m.id === selId && !compose ? 'sel' : ''} ${m.unread ? 'unread' : ''}" data-m="${m.id}"><div class="fr"><span class="nm">${esc(m.from)}</span><span class="tm">${m.time}</span></div><div class="sb">${esc(m.subject)}</div><div class="pv">${esc(m.body.replace(/\n+/g, ' '))}</div></div>`).join('') : '<div class="app-empty">此文件夹为空</div>';
+          if (compose) {
+            read.innerHTML = `<div class="ml-compose"><div class="textbox"><input data-to placeholder="收件人" value="team@contoso.com"></div><div class="textbox"><input data-sub placeholder="主题"></div><textarea data-body placeholder="输入邮件内容"></textarea><div class="ck-row" style="justify-content:flex-start"><button class="btn accent" data-send="1">${Icon.glyph('send')}<span>发送</span></button><button class="btn" data-cancel="1">取消</button></div></div>`;
+            return;
+          }
+          const m = msg();
+          if (!m) { read.innerHTML = '<div class="app-empty" style="margin:auto">选择一封邮件查看</div>'; return; }
+          read.innerHTML = `<div class="ml-head"><h2>${esc(m.subject)}</h2><div class="ml-from"><div class="avatar">${esc(m.from[0])}</div><div><div>${esc(m.from)}</div><div>${esc(m.addr)} · ${m.time}</div></div></div></div>
+            <div class="ml-body">${esc(m.body)}</div>
+            <div class="ml-acts"><button class="btn" data-reply="1">${Icon.glyph('reply')}<span>回复</span></button><button class="btn" data-read="1">${Icon.glyph('mail')}<span>${m.unread ? '标为已读' : '标为未读'}</span></button><button class="btn" data-del="1">${Icon.glyph('trash')}<span>删除</span></button></div>
+            ${reply ? `<div class="ml-reply"><textarea data-rbody placeholder="回复 ${esc(m.from)}…"></textarea><div class="ck-row" style="justify-content:flex-start"><button class="btn accent" data-rsend="1">发送</button><button class="btn" data-rcancel="1">取消</button></div></div>` : ''}`;
+        };
+        side.addEventListener('click', e => {
+          if (e.target.closest('[data-compose]')) { compose = true; reply = false; render(); return; }
+          const f = e.target.closest('[data-f]');
+          if (f) { folder = f.dataset.f; compose = false; reply = false; selId = (cur()[0] || {}).id; render(); }
+        });
+        listEl.addEventListener('click', e => {
+          const it = e.target.closest('[data-m]'); if (!it) return;
+          selId = +it.dataset.m; compose = false; reply = false;
+          const m = msg(); if (m) m.unread = false;
+          render();
+        });
+        read.addEventListener('click', e => {
+          if (e.target.closest('[data-send]')) {
+            const to = read.querySelector('[data-to]').value.trim() || 'team@contoso.com';
+            const sub = read.querySelector('[data-sub]').value.trim() || '（无主题）';
+            const body = read.querySelector('[data-body]').value.trim() || '（空）';
+            MAIL.sent.unshift({ id: mailSeq++, from: '我', addr: to, subject: sub, body, time: '刚刚', unread: false });
+            compose = false; Shell.toast('邮件', `已发送至 ${to}`); render(); return;
+          }
+          if (e.target.closest('[data-cancel]')) { compose = false; render(); return; }
+          const m = msg(); if (!m) return;
+          if (e.target.closest('[data-reply]')) { reply = true; render(); return; }
+          if (e.target.closest('[data-rcancel]')) { reply = false; render(); return; }
+          if (e.target.closest('[data-rsend]')) {
+            const body = read.querySelector('[data-rbody]').value.trim(); if (!body) return;
+            MAIL.sent.unshift({ id: mailSeq++, from: '我', addr: m.addr, subject: 'Re: ' + m.subject, body, time: '刚刚', unread: false });
+            reply = false; Shell.toast('邮件', `已回复 ${m.from}`); render(); return;
+          }
+          if (e.target.closest('[data-read]')) { m.unread = !m.unread; render(); return; }
+          if (e.target.closest('[data-del]')) {
+            const arr = cur(); arr.splice(arr.indexOf(m), 1);
+            if (folder !== 'trash') MAIL.trash.unshift(m);
+            selId = (cur()[0] || {}).id; render();
+          }
+        });
+        render();
+      }
+    });
+  }
+
+  /* ======================= 便签 ======================= */
+  const NT_COLORS = ['#ffe27a', '#b8f0c0', '#bfe3ff', '#ffc2d6', '#e2d0ff', '#ffd0a8'];
+  const NOTES = [
+    { id: 1, c: 0, text: '买咖啡豆、牛奶\n下午 3 点取快递' },
+    { id: 2, c: 2, text: '桌面复刻待办：\n• 睡眠唤醒界面\n• 托盘移到右下角\n• 应用图标靠左' },
+    { id: 3, c: 1, text: '周末给妈妈打电话' }
+  ];
+  let ntSeq = 4;
+  function createNotes() {
+    return WM.create({
+      appId: 'notes', title: '便签', icon: 'notes', width: 820, height: 560, minWidth: 460, minHeight: 320,
+      content: `<div class="nt"><div class="nt-bar"><button class="btn accent" data-new="1">${Icon.glyph('plus')}<span>新建便签</span></button><span style="flex:1"></span><span style="font-size:12px;color:var(--text-secondary)">点击文字即可编辑</span></div><div class="nt-grid"></div></div>`,
+      onMount(w, root) {
+        const grid = root.querySelector('.nt-grid');
+        const render = () => {
+          grid.innerHTML = NOTES.map(n => `<div class="nt-card" data-id="${n.id}" style="background:${NT_COLORS[n.c]}">
+            <textarea spellcheck="false" placeholder="在此输入…">${esc(n.text)}</textarea>
+            <div class="nt-f">${NT_COLORS.map((c, i) => `<div class="nt-dot" data-c="${i}" style="background:${c};${i === n.c ? 'box-shadow:0 0 0 2px #fff,0 0 0 3px rgba(0,0,0,.35)' : ''}"></div>`).join('')}<span class="sp"></span>
+            <button class="icon-btn" data-del="1" data-tip="删除便签">${Icon.glyph('trash')}</button></div></div>`).join('');
+        };
+        root.querySelector('[data-new]').addEventListener('click', () => {
+          NOTES.unshift({ id: ntSeq++, c: Math.floor(Math.random() * NT_COLORS.length), text: '' });
+          render();
+          const ta = grid.querySelector('textarea'); if (ta) ta.focus();
+        });
+        grid.addEventListener('input', e => {
+          const card = e.target.closest('.nt-card'); if (!card) return;
+          const n = NOTES.find(x => x.id === +card.dataset.id); if (n) n.text = e.target.value;
+        });
+        grid.addEventListener('click', e => {
+          const card = e.target.closest('.nt-card'); if (!card) return;
+          const n = NOTES.find(x => x.id === +card.dataset.id);
+          const dot = e.target.closest('[data-c]');
+          if (dot) { n.c = +dot.dataset.c; render(); return; }
+          if (e.target.closest('[data-del]')) { NOTES.splice(NOTES.indexOf(n), 1); render(); }
+        });
+        render();
+      }
+    });
+  }
+
+  /* ======================= 天气 ======================= */
+  const WX_CITIES = [
+    { name: '上海', temp: 22, cond: '晴转多云', hi: 24, lo: 16, hum: 46, wind: '东南风 3 级', kind: 'sun' },
+    { name: '北京', temp: 6, cond: '晴', hi: 9, lo: -2, hum: 28, wind: '西北风 4 级', kind: 'sun' },
+    { name: '广州', temp: 27, cond: '多云', hi: 29, lo: 21, hum: 72, wind: '南风 2 级', kind: 'cloud' },
+    { name: '成都', temp: 15, cond: '阴', hi: 17, lo: 11, hum: 81, wind: '东北风 1 级', kind: 'cloud' },
+    { name: '杭州', temp: 19, cond: '小雨', hi: 21, lo: 14, hum: 88, wind: '东风 2 级', kind: 'rain' }
+  ];
+  const wxIcon = kind => Icon.glyph(kind === 'sun' ? 'sun' : 'cloud').replace('<svg', `<svg style="color:${kind === 'sun' ? '#ffc83d' : kind === 'rain' ? '#7fb8ff' : '#d5dde6'}"`);
+  function createWeather() {
+    return WM.create({
+      appId: 'weather', title: '天气', icon: 'weather', width: 860, height: 620, minWidth: 560, minHeight: 420,
+      content: `<div class="wx"></div>`,
+      onMount(w, root) {
+        let idx = 0;
+        const box = root.querySelector('.wx');
+        const render = () => {
+          const c = WX_CITIES[idx], now = new Date();
+          const hours = Array.from({ length: 8 }, (_, i) => {
+            const h = (now.getHours() + i) % 24;
+            const t = Math.round(c.temp + Math.sin((h - 6) / 24 * Math.PI * 2) * 4);
+            return { h, t, kind: c.kind === 'rain' ? 'rain' : (t >= c.hi - 2 ? 'sun' : 'cloud') };
+          });
+          const days = Array.from({ length: 10 }, (_, i) => {
+            const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i), k = Math.round(Math.sin(i * 1.3) * 2);
+            return { label: i === 0 ? '今天' : ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()], lo: c.lo + k, hi: c.hi + k, kind: ['sun', 'cloud', 'rain'][i % 3] };
+          });
+          const min = Math.min(...days.map(d => d.lo)), max = Math.max(...days.map(d => d.hi)), span = Math.max(1, max - min);
+          box.innerHTML = `<div class="wx-cities">${WX_CITIES.map((x, i) => `<button class="wx-chip ${i === idx ? 'sel' : ''}" data-i="${i}">${x.name}</button>`).join('')}</div>
+            <div class="wx-now">${wxIcon(c.kind)}<div><div class="wx-temp">${c.temp}°C</div><div class="wx-cond">${c.name} · ${c.cond}</div></div>
+              <div class="wx-kv"><div>最高 / 最低<b>${c.hi}° / ${c.lo}°</b></div><div>湿度<b>${c.hum}%</b></div><div>风<b>${c.wind}</b></div></div></div>
+            <div class="store-h" style="margin:0">逐小时预报</div>
+            <div class="wx-hours">${hours.map(h => `<div class="wx-hour"><span>${p2(h.h)}:00</span>${wxIcon(h.kind)}<span class="t">${h.t}°</span></div>`).join('')}</div>
+            <div class="store-h" style="margin:0">10 天预报</div>
+            <div>${days.map(d => `<div class="wx-day"><span>${d.label}</span>${wxIcon(d.kind)}<span style="color:var(--text-secondary);text-align:right">${d.lo}°</span><div class="wx-bar"><i style="left:${(d.lo - min) / span * 100}%;right:${100 - (d.hi - min) / span * 100}%"></i></div><span>${d.hi}°</span></div>`).join('')}</div>`;
+        };
+        box.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) { idx = +b.dataset.i; render(); } });
+        render();
+      }
+    });
+  }
+
+  /* ======================= 音乐 ======================= */
+  const MU_TRACKS = [
+    { t: 'Aurora', a: 'Windows Sounds', al: 'Bloom Sessions', d: 214 },
+    { t: 'Mica', a: 'Fluent', al: 'Design Tokens', d: 187 },
+    { t: 'Acrylic Rain', a: 'Shell Collective', al: 'Dark Mode', d: 243 },
+    { t: 'Snap Layout', a: 'Task View', al: 'Multitasking', d: 198 },
+    { t: 'Focus Session', a: 'Clock', al: 'Pomodoro', d: 262 },
+    { t: 'Night Light', a: 'Fluent', al: 'Design Tokens', d: 176 }
+  ];
+  const MU_COVERS = ['linear-gradient(135deg,#4cc2ff,#7b5cff)', 'linear-gradient(135deg,#ff8fc0,#c30052)', 'linear-gradient(135deg,#5ae0a0,#038387)', 'linear-gradient(135deg,#ffb26b,#f7630c)', 'linear-gradient(135deg,#98ecfe,#0078d4)', 'linear-gradient(135deg,#c2a5ff,#5b32d6)'];
+  function createMusic() {
+    return WM.create({
+      appId: 'music', title: '音乐', icon: 'music', width: 940, height: 600, minWidth: 620, minHeight: 420,
+      content: `<div class="mu"><div class="mu-body"><div class="app-side" style="width:180px"></div><div class="mu-list"></div><div class="mu-now"></div></div>
+        <div class="mu-bar"><div class="mu-ctl"><button class="icon-btn" data-a="prev" data-tip="上一曲">${Icon.glyph('skip-prev')}</button><button class="mu-play" data-a="play" data-tip="播放 / 暂停">${Icon.glyph('play')}</button><button class="icon-btn" data-a="next" data-tip="下一曲">${Icon.glyph('skip-next')}</button></div>
+          <span class="cur" style="font-size:12px;color:var(--text-secondary);min-width:40px;text-align:right">0:00</span>
+          <input type="range" class="w11" data-seek min="0" max="100" value="0" style="flex:1;max-width:420px">
+          <span class="dur" style="font-size:12px;color:var(--text-secondary);min-width:40px">0:00</span>
+          <span class="sp"></span>${Icon.glyph('volume')}<input type="range" class="w11" data-vol min="0" max="100" value="70" style="width:110px"></div></div>`,
+      onMount(w, root) {
+        let i = 0, pos = 0, playing = false;
+        const side = root.querySelector('.app-side'), list = root.querySelector('.mu-list'), now = root.querySelector('.mu-now');
+        const seek = root.querySelector('[data-seek]'), vol = root.querySelector('[data-vol]'), curEl = root.querySelector('.cur'), durEl = root.querySelector('.dur'), playBtn = root.querySelector('.mu-play');
+        const fmt = s => `${Math.floor(s / 60)}:${p2(Math.floor(s % 60))}`;
+        const sync = () => {
+          const t = MU_TRACKS[i], pct = pos / t.d * 100;
+          curEl.textContent = fmt(pos); durEl.textContent = fmt(t.d);
+          seek.value = Math.round(pct); seek.style.setProperty('--p', pct + '%');
+          playBtn.innerHTML = Icon.glyph(playing ? 'pause' : 'play');
+        };
+        const render = () => {
+          side.innerHTML = ['我的音乐', '收藏', '最近播放'].map((n, k) => `<div class="app-nav-item ${k === 0 ? 'sel' : ''}">${Icon.glyph(['music-note', 'heart', 'clock'][k])}<span>${n}</span></div>`).join('');
+          list.innerHTML = MU_TRACKS.map((t, k) => `<div class="mu-track ${k === i ? 'sel' : ''}" data-k="${k}"><span class="n">${k + 1}</span><span>${esc(t.t)}</span><span class="al">${esc(t.al)}</span><span class="d">${fmt(t.d)}</span></div>`).join('');
+          const t = MU_TRACKS[i];
+          now.innerHTML = `<div class="mu-cover" style="background:${MU_COVERS[i % MU_COVERS.length]}"></div><div style="font-size:16px;font-weight:600;text-align:center">${esc(t.t)}</div><div style="font-size:13px;color:var(--text-secondary);text-align:center">${esc(t.a)} · ${esc(t.al)}</div>`;
+          sync();
+        };
+        root.querySelector('.mu-bar').addEventListener('click', e => {
+          const a = e.target.closest('[data-a]'); if (!a) return;
+          const k = a.dataset.a;
+          if (k === 'play') playing = !playing;
+          else if (k === 'prev') { i = (i - 1 + MU_TRACKS.length) % MU_TRACKS.length; pos = 0; }
+          else { i = (i + 1) % MU_TRACKS.length; pos = 0; }
+          render();
+        });
+        list.addEventListener('click', e => { const t = e.target.closest('[data-k]'); if (t) { i = +t.dataset.k; pos = 0; playing = true; render(); } });
+        seek.addEventListener('input', () => { pos = seek.value / 100 * MU_TRACKS[i].d; sync(); });
+        vol.addEventListener('input', () => vol.style.setProperty('--p', vol.value + '%'));
+        vol.style.setProperty('--p', '70%');
+        const iv = setInterval(() => {
+          if (!playing) return;
+          pos += 0.25;
+          if (pos >= MU_TRACKS[i].d) { i = (i + 1) % MU_TRACKS.length; pos = 0; render(); } else sync();
+        }, 250);
+        w.onClose = () => clearInterval(iv);
+        render();
+      }
+    });
+  }
+
+  /* ======================= 聊天 ======================= */
+  const CHATS = [
+    { id: 1, name: '设计组', color: '#7b5cff', unread: 2, msgs: [{ me: false, text: '深色主题规范已更新到共享文档。', time: '09:20' }, { me: false, text: '标题栏按钮改回 Win11 样式了。', time: '09:21' }] },
+    { id: 2, name: '张伟', color: '#038387', unread: 0, msgs: [{ me: false, text: '中午一起吃饭？', time: '昨天' }, { me: true, text: '好，12 点楼下见。', time: '昨天' }] },
+    { id: 3, name: '产品评审', color: '#c30052', unread: 1, msgs: [{ me: false, text: '周四下午 3 点开评审会，请准备演示。', time: '周一' }] }
+  ];
+  const CH_REPLIES = ['收到，我看一下。', '好的，没问题。', '这个方案我同意。', '稍后回复你。', '没问题，辛苦了。'];
+  function createChat() {
+    return WM.create({
+      appId: 'chat', title: '聊天', icon: 'chat', width: 900, height: 600, minWidth: 560, minHeight: 400,
+      content: `<div class="ch"><div class="ch-list"></div><div class="ch-main"><div class="ch-head"></div><div class="ch-thread"></div>
+        <div class="ch-input"><div class="textbox"><input placeholder="输入消息" data-msg></div><button class="btn accent" data-send="1">${Icon.glyph('send')}<span>发送</span></button></div></div></div>`,
+      onMount(w, root) {
+        let cur = 0;
+        const listEl = root.querySelector('.ch-list'), head = root.querySelector('.ch-head'), thread = root.querySelector('.ch-thread'), inp = root.querySelector('[data-msg]');
+        const now = () => { const d = new Date(); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+        const render = () => {
+          listEl.innerHTML = CHATS.map((c, i) => `<div class="ch-item ${i === cur ? 'sel' : ''}" data-i="${i}"><div class="avatar" style="background:${c.color}">${esc(c.name[0])}</div><div class="tx"><div class="t">${esc(c.name)}</div><div class="s">${esc((c.msgs[c.msgs.length - 1] || {}).text || '')}</div></div>${c.unread ? `<span class="bd">${c.unread}</span>` : ''}</div>`).join('');
+          const c = CHATS[cur];
+          head.innerHTML = `<div class="avatar" style="width:28px;height:28px;font-size:12px;background:${c.color}">${esc(c.name[0])}</div><span>${esc(c.name)}</span>`;
+          thread.innerHTML = c.msgs.map(m => `<div class="ch-msg ${m.me ? 'me' : ''}">${esc(m.text)}<div class="tm">${m.time}</div></div>`).join('');
+          thread.scrollTop = thread.scrollHeight;
+        };
+        const send = () => {
+          const v = inp.value.trim(); if (!v) return;
+          const c = CHATS[cur];
+          c.msgs.push({ me: true, text: v, time: now() }); inp.value = ''; render();
+          setTimeout(() => {
+            if (!WM.get(w.id)) return;
+            c.msgs.push({ me: false, text: CH_REPLIES[Math.floor(Math.random() * CH_REPLIES.length)], time: now() });
+            render();
+          }, 900);
+        };
+        inp.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+        root.querySelector('[data-send]').addEventListener('click', send);
+        listEl.addEventListener('click', e => { const it = e.target.closest('[data-i]'); if (it) { cur = +it.dataset.i; CHATS[cur].unread = 0; render(); } });
+        CHATS[cur].unread = 0;
+        render();
+      }
+    });
+  }
+
+  /* ======================= 相机 ======================= */
+  function createCamera() {
+    return WM.create({
+      appId: 'camera', title: '相机', icon: 'camera', width: 760, height: 560, minWidth: 460, minHeight: 380,
+      content: `<div class="cm"><div class="cm-stage"><video autoplay playsinline muted hidden></video><canvas></canvas><div class="cm-note"></div><div class="cm-flash"></div></div>
+        <div class="cm-bar"><button class="icon-btn" data-a="mirror" data-tip="镜像" style="color:#fff">${Icon.glyph('refresh')}</button><button class="cm-shutter" data-a="shot" data-tip="拍照"></button><button class="icon-btn" data-a="open" data-tip="打开图片文件夹" style="color:#fff">${Icon.glyph('folder')}</button></div></div>`,
+      onMount(w, root) {
+        const video = root.querySelector('video'), cv = root.querySelector('canvas'), note = root.querySelector('.cm-note'), flash = root.querySelector('.cm-flash');
+        let stream = null, mirror = false, raf = 0, t = 0;
+        const W = 640, H = 400;
+        cv.width = W; cv.height = H;
+        const c = cv.getContext('2d');
+        const demo = () => {
+          t += 0.02;
+          const g = c.createLinearGradient(0, 0, W, H);
+          g.addColorStop(0, `hsl(${(t * 20) % 360},60%,24%)`);
+          g.addColorStop(1, `hsl(${(t * 20 + 60) % 360},65%,12%)`);
+          c.fillStyle = g; c.fillRect(0, 0, W, H);
+          c.fillStyle = 'rgba(255,255,255,.16)';
+          for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(120 + i * 140 + Math.sin(t + i) * 30, 180 + Math.cos(t * 1.3 + i) * 50, 26 + i * 8, 0, 7); c.fill(); }
+          raf = requestAnimationFrame(demo);
+        };
+        const fallback = () => { video.hidden = true; cv.hidden = false; note.textContent = '未检测到摄像头 · 当前为演示画面'; demo(); };
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false }).then(s => {
+            if (!WM.get(w.id)) { s.getTracks().forEach(x => x.stop()); return; }
+            stream = s; video.srcObject = s; video.hidden = false; cv.hidden = true; note.textContent = '';
+          }).catch(fallback);
+        } else fallback();
+        w.onClose = () => { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(x => x.stop()); };
+        root.querySelector('.cm-bar').addEventListener('click', e => {
+          const a = e.target.closest('[data-a]'); if (!a) return;
+          if (a.dataset.a === 'mirror') { mirror = !mirror; (stream ? video : cv).style.transform = mirror ? 'scaleX(-1)' : ''; return; }
+          if (a.dataset.a === 'open') { WM.openApp('explorer', { path: ['C:', '用户', USER, '图片'] }); return; }
+          const out = document.createElement('canvas'); out.width = W; out.height = H;
+          const oc = out.getContext('2d');
+          if (mirror) { oc.translate(W, 0); oc.scale(-1, 1); }
+          if (stream && video.videoWidth) {
+            const k = Math.min(W / video.videoWidth, H / video.videoHeight);
+            oc.drawImage(video, (W - video.videoWidth * k) / 2, (H - video.videoHeight * k) / 2, video.videoWidth * k, video.videoHeight * k);
+          } else oc.drawImage(cv, 0, 0, W, H);
+          const name = `照片_${nowStr().replace(/[\/: ]/g, '-')}.jpg`;
+          userDir().children['图片'].children[name] = f('img', nowStr(), '1.4 MB', { dataUrl: out.toDataURL('image/jpeg', 0.85) });
+          flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
+          Shell.toast('相机', `已保存到 图片\\${name}`);
+        });
+      }
+    });
+  }
+
   window.Apps = {
     explorer: { create: createExplorer, single: false },
     settings: { create: createSettings, single: true },
@@ -847,6 +1608,17 @@
     calculator: { create: createCalculator, single: true },
     edge: { create: createEdge, single: false },
     photos: { create: createPhotos, single: false },
+    store: { create: createStore, single: true },
+    paint: { create: createPaint, single: false },
+    clock: { create: createClock, single: true },
+    todo: { create: createTodo, single: true },
+    calendar: { create: createCalendar, single: true },
+    mail: { create: createMail, single: true },
+    notes: { create: createNotes, single: false },
+    weather: { create: createWeather, single: true },
+    music: { create: createMusic, single: true },
+    chat: { create: createChat, single: true },
+    camera: { create: createCamera, single: true },
     about: { create: createAbout, single: true }
   };
 })();

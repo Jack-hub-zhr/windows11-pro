@@ -10,6 +10,7 @@
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   /* ---------------- 应用清单 ---------------- */
+  const USER = 'Jack';
   const APPS = [
     { id: 'edge', name: 'Microsoft Edge', icon: 'edge', key: 'M' },
     { id: 'explorer', name: '文件资源管理器', icon: 'explorer', key: 'W' },
@@ -24,9 +25,12 @@
     { id: 'camera', name: '相机', icon: 'camera', key: 'X' },
     { id: 'mail', name: '邮件', icon: 'mail', key: 'Y' },
     { id: 'calendar', name: '日历', icon: 'calendar', key: 'R' },
-    { id: 'music', name: '音乐', icon: 'music', key: 'Y' },
-    { id: 'video', name: '电影和电视', icon: 'video', key: 'D' },
     { id: 'todo', name: 'Microsoft To Do', icon: 'todo', key: 'M' },
+    { id: 'notes', name: '便签', icon: 'notes', key: 'B' },
+    { id: 'weather', name: '天气', icon: 'weather', key: 'T' },
+    { id: 'music', name: '音乐', icon: 'music', key: 'Y' },
+    { id: 'chat', name: '聊天', icon: 'chat', key: 'L' },
+    { id: 'video', name: '电影和电视', icon: 'video', key: 'D' },
     { id: 'map', name: '地图', icon: 'map', key: 'D' },
     { id: 'code', name: 'Visual Studio Code', icon: 'code', key: 'V' }
   ];
@@ -40,10 +44,11 @@
     { name: '海岸.jpg', sub: '10月5日', icon: 'img', open: () => WM.openApp('photos', { name: '海岸.jpg' }) },
     { name: 'Win11 壁纸合集.zip', sub: '11月30日', icon: 'zip', open: () => toast('Windows', '没有可用于打开“Win11 壁纸合集.zip”的应用。') }
   ];
+  /* 桌面图标：全部应用排在最左侧（按列自上而下，再向右换列） */
   const DESKTOP_ICONS = [
+    { name: '回收站', icon: 'recycle', open: () => WM.openApp('explorer', { path: ['C:', '用户', USER] }) },
     { name: '此电脑', icon: 'thispc', open: () => WM.openApp('explorer', { path: ['thispc'] }) },
-    { name: '回收站', icon: 'recycle', open: () => WM.openApp('explorer', { path: ['C:', '用户', 'Administrator'] }) },
-    { name: '文件资源管理器', icon: 'explorer', open: () => WM.openApp('explorer') },
+    ...APPS.map(a => ({ name: a.name, icon: a.icon, open: () => openApp(a.id) })),
     { name: '会议纪要.txt', icon: 'txt', open: () => RECOMMENDED[0].open() }
   ];
 
@@ -96,7 +101,7 @@
   function closeCtx() {
     if (ctxEl) { ctxEl.remove(); ctxEl = null; }
     if (subEl) { subEl.remove(); subEl = null; }
-    document.querySelectorAll('.mb-item.open').forEach(b => b.classList.remove('open'));
+    document.querySelectorAll('.tray-btn.open').forEach(b => b.classList.remove('open'));
   }
   function buildMenu(items) {
     const m = el('<div class="ctx"></div>');
@@ -137,7 +142,7 @@
   }
   document.addEventListener('pointerdown', e => { if (ctxEl && !ctxEl.contains(e.target) && !(subEl && subEl.contains(e.target))) closeCtx(); }, true);
   document.addEventListener('contextmenu', e => {
-    if (e.target.closest('#desktop, .win, #menubar, #dock')) e.preventDefault();
+    if (e.target.closest('#desktop, .win, #tray, #dock')) e.preventDefault();
   });
 
   function windowMenu(w, x, y) {
@@ -157,7 +162,7 @@
   function closeAll(except) {
     FLYOUTS.forEach(id => { if (id !== except) $('#' + id).classList.remove('open'); });
     $('#tray-overflow').classList.remove('open');
-    document.querySelectorAll('.dk-btn.open, .mb-item.open').forEach(b => b.classList.remove('open'));
+    document.querySelectorAll('.dk-btn.open, .tray-btn.open').forEach(b => b.classList.remove('open'));
     if (except !== 'start') { const s = $('#start'); if (s.classList.contains('open')) setStartView('home'); }
   }
   function toggle(id) {
@@ -168,22 +173,21 @@
     if (id === 'start' && open) setTimeout(() => { const i = $('#start .st-search input'); if (i && $('#start').dataset.view === 'home') i.focus(); }, 60);
   }
 
-  /* ---------------- 顶部菜单栏（仅保留开始与状态项，操作逻辑为 Win11） ---------------- */
-  function initMenubar() {
-    $('#mb-left').innerHTML = `
-      <button class="mb-item mb-logo" data-act="start" data-tip="开始">${Icon.glyph('windows')}</button>
-      <div class="mb-item mb-app" id="mb-app">Windows</div>`;
-    $('#mb-right').innerHTML = `
-      <button class="mb-item" id="mb-widgets" data-fly="widgets" data-tip="小组件">${Icon.app('weather')}<span>22°C</span></button>
-      <button class="mb-item" id="mb-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button>
-      <button class="mb-item" id="mb-overflow-btn" data-tip="显示隐藏的图标">${Icon.glyph('chevron-up')}</button>
-      <button class="mb-item" data-tip="OneDrive">${Icon.app('onedrive')}</button>
-      <button class="mb-item" id="mb-qs" data-fly="quick" data-tip="网络、音量与电池">${Icon.glyph('wifi')}${Icon.glyph('volume')}${Icon.glyph('battery')}</button>
-      <button class="mb-item" id="mb-ime" data-tip="输入法">中</button>
-      <button class="mb-item" id="mb-clock" data-fly="notif" data-tip="通知中心"><span class="date"></span><span class="time"></span></button>
-      <button class="mb-item" id="mb-bell" data-fly="notif" data-tip="通知">${Icon.glyph('bell')}</button>`;
+  /* ---------------- 右下角浮动托盘（Win11 系统托盘） ---------------- */
+  function initTray() {
+    const t = $('#tray');
+    t.innerHTML = `
+      <button class="tray-btn" id="tray-widgets" data-fly="widgets" data-tip="小组件">${Icon.app('weather')}<span>22°C</span></button>
+      <button class="tray-btn" id="tray-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button>
+      <button class="tray-btn" id="tray-overflow-btn" data-tip="显示隐藏的图标">${Icon.glyph('chevron-up')}</button>
+      <button class="tray-btn" id="tray-onedrive" data-tip="OneDrive">${Icon.app('onedrive')}</button>
+      <button class="tray-btn" id="tray-qs" data-fly="quick" data-tip="网络、音量与电池">${Icon.glyph('wifi')}${Icon.glyph('volume')}${Icon.glyph('battery')}</button>
+      <button class="tray-btn" id="tray-ime" data-tip="输入法">中</button>
+      <button class="tray-btn" id="tray-clock" data-fly="notif" data-tip="通知中心"><span class="time"></span><span class="date"></span></button>
+      <button class="tray-btn" id="tray-bell" data-fly="notif" data-tip="通知">${Icon.glyph('bell')}</button>
+      <button class="tray-btn" id="tray-desktop" data-tip="显示桌面"></button>`;
 
-    $('#menubar').addEventListener('click', e => {
+    t.addEventListener('click', e => {
       const act = e.target.closest('[data-act]');
       if (act) {
         if (act.dataset.act === 'start') toggle('start');
@@ -191,21 +195,28 @@
         return;
       }
       const fly = e.target.closest('[data-fly]');
-      if (fly) toggle(fly.dataset.fly);
+      if (fly) { toggle(fly.dataset.fly); return; }
+      if (e.target.closest('#tray-overflow-btn')) {
+        const o = $('#tray-overflow');
+        const open = !o.classList.contains('open');
+        closeAll();
+        o.classList.toggle('open', open);
+        e.target.closest('#tray-overflow-btn').classList.toggle('open', open);
+        return;
+      }
+      if (e.target.closest('#tray-ime')) {
+        const b = e.target.closest('#tray-ime');
+        b.textContent = b.textContent === '中' ? '英' : '中';
+        return;
+      }
+      if (e.target.closest('#tray-onedrive')) { toast('OneDrive', '已是最新状态 · 所有文件均已同步'); return; }
+      if (e.target.closest('#tray-desktop')) { WM.minimizeAll(); return; }
     });
 
-    $('#mb-overflow-btn').addEventListener('click', e => {
-      const o = $('#tray-overflow');
-      const open = !o.classList.contains('open');
-      closeAll();
-      o.classList.toggle('open', open);
-      e.currentTarget.classList.toggle('open', open);
-    });
-    $('#tray-overflow').innerHTML = `<button class="mb-item" data-tip="Windows 安全中心">${Icon.glyph('lock')}</button><button class="mb-item" data-tip="安全删除硬件">${Icon.glyph('drive')}</button><button class="mb-item" data-tip="输入指示">${Icon.glyph('user')}</button>`;
-    $('#mb-ime').addEventListener('click', e => { e.currentTarget.textContent = e.currentTarget.textContent === '中' ? '英' : '中'; });
+    $('#tray-overflow').innerHTML = `<button class="tray-btn" data-tip="Windows 安全中心">${Icon.glyph('lock')}</button><button class="tray-btn" data-tip="安全删除硬件">${Icon.glyph('drive')}</button><button class="tray-btn" data-tip="输入指示">${Icon.glyph('user')}</button><button class="tray-btn" data-tip="位置">${Icon.glyph('globe')}</button>`;
 
-    $('#menubar').addEventListener('contextmenu', e => {
-      if (!e.target.closest('#mb-clock')) return;
+    t.addEventListener('contextmenu', e => {
+      if (!e.target.closest('#tray-clock')) return;
       contextMenu(e.clientX, e.clientY, [
         { icon: 'clock', label: '调整日期和时间', act: () => openApp('settings') },
         { icon: 'bell', label: '通知和操作中心设置', act: () => openApp('settings') }
@@ -214,17 +225,68 @@
 
     tickClock();
     setInterval(tickClock, 1000);
-    const syncApp = () => { const a = WM.active(), b = $('#mb-app'); if (b) b.textContent = a ? a.title : 'Windows'; };
-    WM.onChange(syncApp);
-    syncApp();
   }
 
   function tickClock() {
     const d = new Date();
     const p = n => String(n).padStart(2, '0');
-    const t = $('#mb-clock .time'), dt = $('#mb-clock .date');
+    const t = $('#tray-clock .time'), dt = $('#tray-clock .date');
     if (t) t.textContent = `${p(d.getHours())}:${p(d.getMinutes())}`;
     if (dt) dt.textContent = `${d.getMonth() + 1}月${d.getDate()}日 ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()]}`;
+  }
+
+  /* ---------------- 睡眠 / 唤醒界面 ---------------- */
+  let sleepTimer = null;
+  function showSleep(mode) {
+    const s = $('#sleep');
+    clearInterval(sleepTimer);
+    closeAll(); closeCtx();
+    const p = n => String(n).padStart(2, '0');
+    const WD = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+    const paint = () => {
+      const d = new Date();
+      const t = s.querySelector('.sl-time'), dt = s.querySelector('.sl-date');
+      if (t) t.textContent = `${p(d.getHours())}:${p(d.getMinutes())}`;
+      if (dt) dt.textContent = `${d.getMonth() + 1}月${d.getDate()}日，${WD[d.getDay()]}`;
+    };
+    const HINTS = { sleep: '睡眠中 · 点击或按任意键唤醒', lock: '已锁定 · 点击或按任意键解锁', shutdown: '正在关机…', restart: '正在重启…' };
+    const user = `<div class="sl-user"><div class="avatar">J</div><div class="sl-name">${USER}</div></div>`;
+    s.dataset.mode = mode || 'sleep';
+    s.classList.remove('black');
+    s.innerHTML = `<div class="sl-time"></div><div class="sl-date"></div>${user}<div class="sl-hint">${HINTS[s.dataset.mode]}</div>`;
+    paint();
+    sleepTimer = setInterval(paint, 1000);
+    s.classList.add('show');
+    if (mode === 'shutdown' || mode === 'restart') {
+      setTimeout(() => {
+        if (!s.classList.contains('show') || s.dataset.mode !== mode) return;
+        if (mode === 'shutdown') {
+          s.classList.add('black');
+          s.innerHTML = '<div class="sl-msg">已关机 · 点击任意位置开机</div>';
+        } else {
+          s.dataset.mode = 'sleep';
+          s.innerHTML = `<div class="sl-time"></div><div class="sl-date"></div>${user}<div class="sl-hint">${HINTS.sleep}</div>`;
+          paint();
+          sleepTimer = setInterval(paint, 1000);
+        }
+      }, 1600);
+    }
+  }
+  function wake() {
+    const s = $('#sleep');
+    if (!s.classList.contains('show')) return;
+    clearInterval(sleepTimer);
+    s.classList.remove('show');
+  }
+  function initSleep() {
+    const s = $('#sleep');
+    showSleep('sleep');   // 每次打开页面都先进入睡眠界面
+    s.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); wake(); });
+    document.addEventListener('keydown', e => {
+      if (!s.classList.contains('show')) return;
+      e.preventDefault(); e.stopPropagation();
+      wake();
+    }, true);
   }
 
   /* ---------------- 底部程序坞 ---------------- */
@@ -256,17 +318,18 @@
       if (!act) return;
       if (act.dataset.act === 'start') toggle('start');
       else if (act.dataset.act === 'taskview') WM.taskView();
-      else if (act.dataset.act === 'recycle') WM.openApp('explorer', { path: ['C:', '用户', 'Administrator'] });
+      else if (act.dataset.act === 'recycle') WM.openApp('explorer', { path: ['C:', '用户', USER] });
     });
     $('#dock-items').addEventListener('contextmenu', e => {
       const b = e.target.closest('[data-app]');
       if (!b) return;
       const id = b.dataset.app, a = APP[id] || { name: id };
       const list = WM.list().filter(w => w.appId === id);
+      const pinned = DOCK_PINNED.includes(id);
       contextMenu(e.clientX, e.clientY, [
         { icon: 'folder', label: a.name, act: () => openApp(id) },
         { sep: true },
-        { icon: 'pin', label: '固定到程序坞', dis: DOCK_PINNED.includes(id) },
+        { icon: 'pin', label: pinned ? '从程序坞取消固定' : '固定到程序坞', act: () => { const i = DOCK_PINNED.indexOf(id); if (i >= 0) DOCK_PINNED.splice(i, 1); else DOCK_PINNED.push(id); renderDock(); } },
         { icon: 'close', label: '关闭窗口', dis: !list.length, act: () => list.forEach(w => WM.close(w)) }
       ]);
     });
@@ -297,11 +360,11 @@
       <div class="st-view" data-view="home">
         <div class="st-search">${Icon.glyph('search')}<input placeholder="搜索应用、文件和设置"></div>
         <div class="st-head"><h3>已固定</h3><button class="st-link" data-all="1">所有应用${Icon.glyph('chevron-right')}</button></div>
-        <div class="st-grid">${APPS.map(a => `<div class="st-pin" data-open="${a.id}">${Icon.app(a.icon)}<span>${esc(a.name)}</span></div>`).join('')}</div>
+        <div class="st-grid">${APPS.slice(0, 18).map(a => `<div class="st-pin" data-open="${a.id}">${Icon.app(a.icon)}<span>${esc(a.name)}</span></div>`).join('')}</div>
         <div class="st-head"><h3>推荐的项目</h3><button class="st-link" data-more="1">更多${Icon.glyph('chevron-right')}</button></div>
         <div class="st-rec">${RECOMMENDED.map((r, i) => `<div class="st-rec-item" data-rec="${i}">${Icon.app(r.icon)}<div class="tx"><div class="t">${esc(r.name)}</div><div class="s">${r.sub}</div></div></div>`).join('')}</div>
         <div class="st-footer">
-          <div class="st-user"><div class="avatar">A</div><span>Administrator</span></div>
+          <div class="st-user" data-user="1" data-tip="帐户设置"><div class="avatar">J</div><span>${USER}</span></div>
           <button class="st-power" data-power="1" data-tip="电源">${Icon.glyph('power')}</button>
         </div>
       </div>
@@ -339,13 +402,14 @@
       if (e.target.closest('[data-all]')) { fillAll(); setStartView('all'); return; }
       if (e.target.closest('[data-back]')) { setStartView('home'); return; }
       if (e.target.closest('[data-more]')) { fillAll(); setStartView('all'); return; }
+      if (e.target.closest('[data-user]')) { closeAll(); WM.openApp('settings', { page: 'accounts' }); return; }
       if (e.target.closest('[data-power]')) {
         const r = e.target.closest('[data-power]').getBoundingClientRect();
         contextMenu(r.left - 120, r.top - 140, [
-          { icon: 'user', label: '锁定', act: () => toast('Windows', '已锁定（演示）') },
-          { icon: 'sleep', label: '睡眠', act: () => toast('Windows', '电脑即将进入睡眠状态（演示）') },
-          { icon: 'power', label: '关机', act: () => toast('Windows', '正在关机（演示）') },
-          { icon: 'refresh', label: '重启', act: () => toast('Windows', '正在重启（演示）') }
+          { icon: 'user', label: '锁定', act: () => showSleep('lock') },
+          { icon: 'sleep', label: '睡眠', act: () => showSleep('sleep') },
+          { icon: 'power', label: '关机', act: () => showSleep('shutdown') },
+          { icon: 'refresh', label: '重启', act: () => showSleep('restart') }
         ]);
       }
     });
@@ -589,25 +653,31 @@
     Wallpaper.apply('aurora');
     addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(Wallpaper.render, 150); });
     initDesktop();
-    initMenubar();
+    initTray();
     initDock();
     initStart();
     initQuick();
     initNotif();
     initWidgets();
     initTouch();
+    initSleep();
 
     // 点击外部关闭浮层
     document.addEventListener('pointerdown', e => {
-      if (e.target.closest('.flyout, #tray-overflow, [data-fly], [data-act="start"], [data-act="search"], #mb-overflow-btn')) return;
+      if ($('#sleep').classList.contains('show')) return;
+      if (e.target.closest('.flyout, #tray, #tray-overflow, [data-fly], [data-act="start"], [data-act="search"], #tray-overflow-btn')) return;
       closeAll();
     }, true);
     document.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { closeAll(); closeCtx(); WM.taskView(false); }
+      if ($('#sleep').classList.contains('show')) return;
+      if (e.key === 'Escape') { closeAll(); closeCtx(); WM.taskView(false); return; }
+      if (e.key === 'OS' || (e.key === 'Meta' && !e.repeat)) { toggle('start'); return; }
+      if (e.altKey && e.key === 'F4') { const w = WM.active(); if (w) WM.close(w); }
+      if (e.altKey && e.key === 'Tab') { e.preventDefault(); WM.taskView(); }
     });
   }
 
-  window.Shell = { toast, contextMenu, windowMenu, openApp, closeAll, toggle, APP, APPS };
+  window.Shell = { toast, contextMenu, windowMenu, openApp, closeAll, toggle, sleep: showSleep, wake, APP, APPS };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();

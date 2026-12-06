@@ -79,6 +79,32 @@
     'back-sm': S('<path d="M14.5 5.5 8 12l6.5 6.5"/>'),
     back: S('<path d="M9.4 6h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9L3.6 12z"/><path d="M11.6 10.2l4 3.6M15.6 10.2l-4 3.6"/>'),
     sleep: S('<path d="M20 14.6A8.4 8.4 0 1 1 9.4 4 7 7 0 0 0 20 14.6z"/>'),
+    mail: S('<rect x="3.4" y="5.6" width="17.2" height="12.8" rx="2"/><path d="M4.4 7.4 12 12.6l7.6-5.2"/>'),
+    pause: F('<rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/>'),
+    'skip-prev': F('<rect x="5" y="5.4" width="2.6" height="13.2" rx="1"/><path d="M19 6.2v11.6a.7.7 0 0 1-1.1.6L9.4 12.6a.7.7 0 0 1 0-1.2l8.5-5.8a.7.7 0 0 1 1.1.6z"/>'),
+    'skip-next': F('<rect x="16.4" y="5.4" width="2.6" height="13.2" rx="1"/><path d="M5 6.2v11.6a.7.7 0 0 0 1.1.6l8.5-5.8a.7.7 0 0 0 0-1.2L6.1 5.6A.7.7 0 0 0 5 6.2z"/>'),
+    send: S('<path d="M20.6 3.4 10.4 13.6M20.6 3.4l-6.4 17.2-3.8-7-7-3.8z"/>'),
+    brush: S('<path d="M14.4 4.6 19.4 9.6 9.8 19.2H4.8v-5z"/><path d="M12.6 6.4l5 5"/>'),
+    eraser: S('<path d="M8.6 19.4 3.8 14.6a1.8 1.8 0 0 1 0-2.6l8.4-8.4a1.8 1.8 0 0 1 2.6 0l5.6 5.6a1.8 1.8 0 0 1 0 2.6l-7.6 7.6z"/><path d="M9.4 9.2l7.6 7.6M8.6 19.4h11"/>'),
+    circle: S('<circle cx="12" cy="12" r="7.6"/>'),
+    square: S('<rect x="4.8" y="4.8" width="14.4" height="14.4" rx="1.6"/>'),
+    line: S('<path d="M5 19 19 5"/>'),
+    undo: S('<path d="M8.4 5.4 4 9.8l4.4 4.4"/><path d="M4 9.8h10a6 6 0 0 1 0 12h-3"/>'),
+    redo: S('<path d="M15.6 5.4 20 9.8l-4.4 4.4"/><path d="M20 9.8H10a6 6 0 0 0 0 12h3"/>'),
+    save: S('<path d="M5 4.6h11.2L19.4 7.8V19a.8.8 0 0 1-.8.8H5.4a.8.8 0 0 1-.8-.8V5.4a.8.8 0 0 1 .8-.8z"/><path d="M8 4.6v4.6h7V4.6M7.6 19.8v-5.4h8.8v5.4"/>'),
+    timer: S('<circle cx="12" cy="13.4" r="7.2"/><path d="M12 9.8v3.6l2.4 1.6M9.6 3.2h4.8"/>'),
+    alarm: S('<circle cx="12" cy="13" r="7.2"/><path d="M12 9.4V13l2.6 1.8M4.6 5.4 7 3.4M19.4 5.4 17 3.4"/>'),
+    stopwatch: S('<circle cx="12" cy="13.6" r="7"/><path d="M12 10.2v3.4l2.2 1.4M10 3.2h4M12 3.2v3.4M18.4 7.6l1.4-1.4"/>'),
+    reply: S('<path d="M9.6 6.4 4.4 11.6l5.2 5.2"/><path d="M4.4 11.6h9.2a5.8 5.8 0 0 1 5.8 5.8v1"/>'),
+    forward: S('<path d="M14.4 6.4l5.2 5.2-5.2 5.2"/><path d="M19.6 11.6h-9.2a5.8 5.8 0 0 0-5.8 5.8v1"/>'),
+    flag: S('<path d="M6 20.4V4.4M6 5.2h11.4l-2 3.4 2 3.4H6"/>'),
+    'star-fill': F('<path d="m12 3.4 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17.3l-5.4 2.9 1.1-6.1-4.5-4.3 6.1-.8z"/>'),
+    'music-note': S('<path d="M9.4 17.6V6.2l9.2-2v11.4"/><circle cx="6.8" cy="17.6" r="2.6"/><circle cx="16" cy="15.6" r="2.6"/>'),
+    camera: S('<path d="M4.6 8.6h3l1.6-2.4h5.6l1.6 2.4h3a1.4 1.4 0 0 1 1.4 1.4v8a1.4 1.4 0 0 1-1.4 1.4H4.6a1.4 1.4 0 0 1-1.4-1.4v-8A1.4 1.4 0 0 1 4.6 8.6z"/><circle cx="12" cy="13.6" r="3.4"/>'),
+    drop: S('<path d="M12 3.6c3.4 3.6 5.6 6.6 5.6 9.6a5.6 5.6 0 0 1-11.2 0c0-3 2.2-6 5.6-9.6z"/>'),
+    text: S('<path d="M5.6 6.4V4.8h12.8v1.6M12 4.8v14.4M9.2 19.2h5.6"/>'),
+    fullscreen: S('<path d="M4.6 9V4.6H9M15 4.6h4.4V9M19.4 15v4.4H15M9 19.4H4.6V15"/>'),
+    attach: S('<path d="M19.4 11.2 12 18.6a4.4 4.4 0 0 1-6.2-6.2l7.6-7.6a2.9 2.9 0 0 1 4.1 4.1l-7.5 7.5a1.4 1.4 0 0 1-2-2l6.8-6.8"/>'),
     'window-min': '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 5h10"/></svg>',
     'window-max': '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><rect x=".5" y=".5" width="9" height="9" rx="1.2"/></svg>',
     'window-restore': '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M2.5 2.5V1.6a1.1 1.1 0 0 1 1.1-1.1h5.3a1.1 1.1 0 0 1 1.1 1.1v5.3a1.1 1.1 0 0 1-1.1 1.1H7.5"/><rect x=".5" y="2.5" width="7" height="7" rx="1.2"/></svg>',
@@ -266,6 +292,34 @@
       `<path d="${page}" fill="#F4F6F9"/><path d="M17.6 3.6V11H25z" fill="#C9D0D9"/>` +
       `<rect x="13.4" y="5" width="3.6" height="2.4" rx=".8" fill="#E0A82E"/><rect x="13.4" y="8.6" width="3.6" height="2.4" rx=".8" fill="#E0A82E"/><rect x="13.4" y="12.2" width="3.6" height="2.4" rx=".8" fill="#E0A82E"/><rect x="13.4" y="15.8" width="3.6" height="2.4" rx=".8" fill="#E0A82E"/>` +
       `<rect x="12.6" y="19.6" width="5.2" height="5.6" rx="1.4" fill="#8A93A0"/>`
+    ),
+    notes: A(
+      '',
+      `<rect x="5" y="4" width="22" height="24" rx="3.2" fill="#FFE27A"/><path d="M5 7.2A3.2 3.2 0 0 1 8.2 4h15.6A3.2 3.2 0 0 1 27 7.2v3.4H5z" fill="#F2B84B"/>` +
+      `<rect x="9" y="14" width="14" height="2" rx="1" fill="#B88A2A"/><rect x="9" y="18.4" width="14" height="2" rx="1" fill="#B88A2A"/><rect x="9" y="22.8" width="8.6" height="2" rx="1" fill="#B88A2A"/>`
+    ),
+    chat: A(
+      grad('g-ch1', '#6B6FD6', '#3B3E8F'),
+      `<rect x="4" y="5" width="24" height="17" rx="4" fill="url(#g-ch1)"/><path d="M9 21.4v5.2l5.4-5.2z" fill="#3B3E8F"/>` +
+      `<path d="M9.6 11h12.8M9.6 15.2h8.4" stroke="#fff" stroke-width="2" stroke-linecap="round"/>`
+    ),
+    xbox: A(
+      grad('g-xb1', '#3ED07F', '#107C10'),
+      `<circle cx="16" cy="16" r="13" fill="url(#g-xb1)"/>` +
+      `<path d="M9.4 8.2c2.2 1.6 4.4 4 6.6 7 2.2-3 4.4-5.4 6.6-7M8.6 23.4c2-2.6 4.4-5 7.4-7.6 3 2.6 5.4 5 7.4 7.6" stroke="#fff" stroke-width="2.2" fill="none" stroke-linecap="round"/>`
+    ),
+    cards: A(
+      '',
+      `<rect x="6.6" y="6" width="13.6" height="19" rx="2.2" fill="#F4F6F9" transform="rotate(-12 13 15)"/>` +
+      `<rect x="12" y="6.4" width="13.6" height="19" rx="2.2" fill="#fff" stroke="#C9D0D9" stroke-width="1"/>` +
+      `<path d="M18.8 11.2c1.6 1.8 2.4 3 2.4 4.1a2.4 2.4 0 0 1-4.8 0c0-1.1.8-2.3 2.4-4.1z" fill="#E5484D"/>` +
+      `<path d="M15.6 20.6h6.4" stroke="#9AA3AF" stroke-width="1.6" stroke-linecap="round"/>`
+    ),
+    gamepad: A(
+      grad('g-gp1', '#5B6472', '#2B3038'),
+      `<path d="M9.6 9h12.8a5.6 5.6 0 0 1 5.5 6.6l-1 5a3.4 3.4 0 0 1-5.8 1.6l-1.6-2.4h-7l-1.6 2.4A3.4 3.4 0 0 1 5.1 20.6l-1-5A5.6 5.6 0 0 1 9.6 9z" fill="url(#g-gp1)"/>` +
+      `<path d="M10.4 13.4v4M8.4 15.4h4" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>` +
+      `<circle cx="20" cy="14.2" r="1.3" fill="#4CC2FF"/><circle cx="22.6" cy="16.6" r="1.3" fill="#E5484D"/>`
     ),
     weather: `<svg viewBox="0 0 24 24"><circle cx="9" cy="8.6" r="4" fill="#FFC83D"/><path d="M9 1.6v1.7M2.3 8.6H4M4.3 3.9l1.1 1.1M13.7 3.9l-1.1 1.1" stroke="#FFC83D" stroke-width="1.7" stroke-linecap="round"/><path d="M8.3 20.2a3.7 3.7 0 0 1-.4-7.38 5 5 0 0 1 9.6 1.1 3.15 3.15 0 0 1-.5 6.28z" fill="#F2F4F7"/></svg>`,
     'windows-color': `<svg viewBox="0 0 24 24"><path fill="#0078D4" d="M2 2h9.5v9.5H2zM12.5 2H22v9.5h-9.5zM2 12.5h9.5V22H2zM12.5 12.5H22V22h-9.5z"/></svg>`

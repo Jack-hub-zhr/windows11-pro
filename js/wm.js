@@ -10,19 +10,24 @@
   let active = null;
   let idSeq = 1;
 
-  const lightsHTML = () => `
-    <div class="win-lights">
-      <button class="light l-close" data-act="close" aria-label="关闭"></button>
-      <button class="light l-min" data-act="min" aria-label="最小化"></button>
-      <button class="light l-max" data-act="max" aria-label="最大化"></button>
+  const captionHTML = () => `
+    <div class="win-caption">
+      <button class="cap cap-min" data-act="min" aria-label="最小化">${Icon.glyph('window-min')}</button>
+      <button class="cap cap-max" data-act="max" aria-label="最大化">${Icon.glyph('window-max')}</button>
+      <button class="cap cap-close" data-act="close" aria-label="关闭">${Icon.glyph('window-close')}</button>
     </div>`;
   const handlesHTML = () => ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].map(d => `<div class="rz ${d}" data-rz="${d}"></div>`).join('');
 
-  // 工作区 = 顶部菜单栏与底部程序坞之间
+  // 工作区 = 底部程序坞以上（顶部菜单栏已移除）
   const cssNum = n => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(n)) || 0;
-  const metrics = () => ({ top: cssNum('--menubar-h'), bottom: cssNum('--dock-space') });
+  const metrics = () => ({ top: 0, bottom: cssNum('--dock-space') });
   const workArea = () => { const m = metrics(); return { w: innerWidth, h: innerHeight - m.top - m.bottom }; };
-  const syncMax = w => { const b = w.el.querySelector('.l-max'); if (b) b.setAttribute('aria-label', w.maximized ? '还原' : '最大化'); };
+  const syncMax = w => {
+    const b = w.el.querySelector('.cap-max');
+    if (!b) return;
+    b.innerHTML = Icon.glyph(w.maximized ? 'window-restore' : 'window-max');
+    b.setAttribute('aria-label', w.maximized ? '还原' : '最大化');
+  };
 
   function emit() { subs.forEach(f => f()); }
 
@@ -46,8 +51,8 @@
       tabsEl: null, contentEl: null, onClose: o.onClose, meta: o.meta || {}
     };
     const tb = w.tabbed
-      ? `<div class="win-titlebar tabbed">${lightsHTML()}<div class="win-tabs"></div></div>`
-      : `<div class="win-titlebar">${lightsHTML()}<div class="win-titlewrap"><div class="win-icon">${Icon.html(w.icon, 16)}</div><div class="win-title">${w.title}</div></div></div>`;
+      ? `<div class="win-titlebar tabbed"><div class="win-tabs"></div>${captionHTML()}</div>`
+      : `<div class="win-titlebar"><div class="win-icon">${Icon.html(w.icon, 16)}</div><div class="win-title">${w.title}</div>${captionHTML()}</div>`;
     el.innerHTML = `${tb}<div class="win-content"></div>${w.resizable ? handlesHTML() : ''}`;
     w.contentEl = el.querySelector('.win-content');
     w.tabsEl = el.querySelector('.win-tabs');
@@ -82,29 +87,29 @@
     // 标题栏：拖拽 / 双击最大化 / 右键系统菜单
     const tb = el.querySelector('.win-titlebar');
     tb.addEventListener('dblclick', e => {
-      if (e.target.closest('.light, .wtab, .wtab-new, button')) return;
+      if (e.target.closest('.cap, .wtab, .wtab-new, button')) return;
       toggleMax(w);
     });
     tb.addEventListener('contextmenu', e => {
-      if (e.target.closest('.light, .wtab, .wtab-new, button')) return;
+      if (e.target.closest('.cap, .wtab, .wtab-new, button')) return;
       e.preventDefault(); e.stopPropagation();
       Shell.windowMenu(w, e.clientX, e.clientY);
     });
     tb.addEventListener('pointerdown', e => {
-      if (e.button !== 0 || e.target.closest('.light, .wtab, .wtab-new, button, input')) return;
+      if (e.button !== 0 || e.target.closest('.cap, .wtab, .wtab-new, button, input')) return;
       startDrag(w, e);
     });
 
-    // 红黄绿按钮
-    el.querySelector('.win-lights').addEventListener('click', e => {
-      const b = e.target.closest('.light');
+    // 标题栏按钮（最小化 / 最大化 / 关闭）
+    el.querySelector('.win-caption').addEventListener('click', e => {
+      const b = e.target.closest('.cap');
       if (!b) return;
       const act = b.dataset.act;
       if (act === 'min') minimize(w);
       else if (act === 'max') toggleMax(w);
       else close(w);
     });
-    const maxBtn = el.querySelector('.l-max');
+    const maxBtn = el.querySelector('.cap-max');
     let hoverTimer = null;
     maxBtn.addEventListener('pointerenter', () => {
       hoverTimer = setTimeout(() => showSnapFlyout(w, maxBtn), 420);
@@ -295,8 +300,8 @@
     const r = btn.getBoundingClientRect();
     f.classList.add('open');
     const fw = f.offsetWidth, fh = f.offsetHeight;
-    f.style.left = Math.min(innerWidth - fw - 8, Math.max(8, r.left + r.width / 2 - fw / 2)) + 'px';
-    f.style.top = (r.bottom + 8) + 'px';
+    f.style.left = Math.min(innerWidth - fw - 8, Math.max(8, r.right - fw + 23)) + 'px';
+    f.style.top = (r.bottom + 6) + 'px';
     f.onclick = ev => {
       const z = ev.target.closest('.sl-zone');
       if (!z) return;
