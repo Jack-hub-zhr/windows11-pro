@@ -20,13 +20,7 @@
 
   // 工作区 = 底部程序坞以上（顶部菜单栏已移除）
   const cssNum = n => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(n)) || 0;
-  /* --dock-space 在手机端是 calc()，不能直接 parseFloat；用 #windows 的实际 bottom 计算 */
-  const metrics = () => {
-    const layer = document.querySelector('#windows');
-    const dockBottom = layer ? parseFloat(getComputedStyle(layer).bottom) : cssNum('--dock-space');
-    return { top: 0, bottom: (Number.isFinite(dockBottom) ? dockBottom : 76) + cssNum('--kbd-inset') };
-  };
-  const compact = () => matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').matches;
+  const metrics = () => ({ top: 0, bottom: cssNum('--dock-space') });
   const workArea = () => { const m = metrics(); return { w: innerWidth, h: innerHeight - m.top - m.bottom }; };
   const syncMax = w => {
     const b = w.el.querySelector('.cap-max');
@@ -65,12 +59,11 @@
     w.titleEl = el.querySelector('.win-title');
 
     const a = workArea();
-    const small = compact();
-    const width = small ? a.w : Math.min(o.width || 900, a.w - 40);
-    const height = small ? a.h : Math.min(o.height || 600, a.h - 40);
+    const width = Math.min(o.width || 900, a.w - 40);
+    const height = Math.min(o.height || 600, a.h - 40);
     const n = wins.size;
-    const x = small ? 0 : (o.x != null ? o.x : Math.max(20, Math.round((a.w - width) / 2) + ((n % 5) * 28 - 56)));
-    const y = small ? 0 : (o.y != null ? o.y : Math.max(12, Math.round((a.h - height) / 2) + ((n % 5) * 24 - 48)));
+    const x = o.x != null ? o.x : Math.max(20, Math.round((a.w - width) / 2) + ((n % 5) * 28 - 56));
+    const y = o.y != null ? o.y : Math.max(12, Math.round((a.h - height) / 2) + ((n % 5) * 24 - 48));
     setRect(w, { x, y, width, height });
 
     layer().appendChild(el);
@@ -82,11 +75,6 @@
       else w.contentEl.appendChild(o.content);
     }
     if (o.onMount) o.onMount(w, w.contentEl);
-    if (small) {
-      w.maximized = true;
-      w.el.classList.add('max', 'touch-full');
-      syncMax(w);
-    }
     focus(w);
     emit();
     return w;
@@ -112,14 +100,18 @@
       startDrag(w, e);
     });
 
-    // 标题栏按钮（最小化 / 最大化 / 关闭）
-    el.querySelector('.win-caption').addEventListener('click', e => {
-      const b = e.target.closest('.cap');
-      if (!b) return;
-      const act = b.dataset.act;
-      if (act === 'min') minimize(w);
-      else if (act === 'max') toggleMax(w);
-      else close(w);
+    // 标题栏按钮：逐按钮直接绑定，避免事件冒泡或重绘导致点击丢失
+    el.querySelectorAll('.win-caption .cap').forEach(b => {
+      b.type = 'button';
+      b.addEventListener('pointerdown', e => { e.stopPropagation(); focus(w); });
+      b.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const act = b.dataset.act;
+        if (act === 'min') minimize(w);
+        else if (act === 'max') toggleMax(w);
+        else if (act === 'close') close(w);
+      });
     });
     const maxBtn = el.querySelector('.cap-max');
     let hoverTimer = null;
@@ -415,33 +407,4 @@
     },
     minimizeAll() { wins.forEach(w => { if (!w.minimized) minimize(w); }); }
   };
-
-  /* 旋转屏幕 / 调整窗口：最大化与贴靠窗口跟随工作区，普通窗口收回可视范围 */
-  let lastCompact = compact();
-  let rzTimer = 0;
-  addEventListener('resize', () => {
-    clearTimeout(rzTimer);
-    rzTimer = setTimeout(() => {
-      const a = workArea(), small = compact(), becameSmall = small && !lastCompact;
-      lastCompact = small;
-      wins.forEach(w => {
-        if (w.minimized) return;
-        if (w.maximized) {
-          setRect(w, { x: 0, y: 0, width: a.w, height: a.h });
-        } else if (w.snapped) {
-          applySnap(w, { x: w.snapped.x * a.w, y: 0, width: w.snapped.width * a.w, height: a.h });
-        } else if (becameSmall) {
-          w.restoreRect = { ...w.rect };
-          applySnap(w, { x: 0, y: 0, width: a.w, height: a.h });
-          w.el.classList.add('touch-full');
-        } else if (small) {
-          setRect(w, { x: 0, y: 0, width: a.w, height: a.h });
-        } else {
-          const width = Math.min(w.rect.width, a.w), height = Math.min(w.rect.height, a.h);
-          setRect(w, { x: Math.max(0, Math.min(w.rect.x, a.w - 80)), y: Math.max(0, Math.min(w.rect.y, a.h - 60)), width, height });
-        }
-      });
-      emit();
-    }, 120);
-  });
 })();

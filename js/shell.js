@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Shell：桌面图标 / 程序坞（含系统托盘） / 开始菜单 / 快捷设置 / 通知中心与日历 /
+   Shell：桌面图标 / 任务栏（含系统托盘） / 开始菜单 / 快捷设置 / 通知中心与日历 /
    小组件 / 右键菜单 / 提示框 / 通知气泡 / 锁屏·登录·睡眠·关机
    ========================================================================== */
 (function () {
@@ -64,7 +64,7 @@
   document.addEventListener('pointerover', e => {
     const t = e.target.closest('[data-tip]');
     clearTimeout(tipTimer);
-    if (e.pointerType === 'touch' || e.pointerType === 'pen' || !t) { tip().classList.remove('show'); return; }
+    if (!t) { tip().classList.remove('show'); return; }
     tipTimer = setTimeout(() => {
       const el2 = tip();
       el2.textContent = t.dataset.tip;
@@ -99,26 +99,22 @@
     items.forEach(it => {
       if (it.sep) { m.appendChild(el('<div class="ctx-sep"></div>')); return; }
       const row = el(`<div class="ctx-item ${it.dis ? 'dis' : ''}">${it.icon ? Icon.glyph(it.icon) : '<span class="ic"></span>'}<span>${esc(it.label)}</span>${it.sub ? Icon.glyph('chevron-right').replace('<svg', '<svg class="arrow"') : it.kbd ? `<span class="kbd">${it.kbd}</span>` : ''}</div>`);
-      const openSub = () => {
-        if (subEl) subEl.remove();
-        subEl = buildMenu(it.sub);
-        document.body.appendChild(subEl);
-        const r = row.getBoundingClientRect(), b = subEl.getBoundingClientRect();
-        /* 触屏上优先在父菜单右侧展开，空间不足时改为左侧 / 下方 */
-        let left = r.right + 2;
-        if (left + b.width > innerWidth - 6) left = Math.max(6, r.left - b.width - 2);
-        subEl.style.left = left + 'px';
-        subEl.style.top = Math.max(6, Math.min(innerHeight - b.height - 6, r.top - 4)) + 'px';
-      };
       row.addEventListener('click', e => {
         if (it.dis) return;
-        if (it.sub) { e.stopPropagation(); openSub(); return; }
+        if (it.sub) return;
         e.stopPropagation();
         closeCtx();
         if (it.act) it.act();
       });
       if (it.sub) {
-        row.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch') openSub(); });
+        row.addEventListener('pointerenter', () => {
+          if (subEl) subEl.remove();
+          subEl = buildMenu(it.sub);
+          document.body.appendChild(subEl);
+          const r = row.getBoundingClientRect(), b = subEl.getBoundingClientRect();
+          subEl.style.left = Math.min(innerWidth - b.width - 6, r.right + 2) + 'px';
+          subEl.style.top = Math.min(innerHeight - b.height - 6, r.top - 4) + 'px';
+        });
         row.addEventListener('pointerleave', () => {
           setTimeout(() => { if (subEl && !subEl.matches(':hover') && !row.matches(':hover')) { subEl.remove(); subEl = null; } }, 120);
         });
@@ -137,7 +133,6 @@
   }
   document.addEventListener('pointerdown', e => { if (ctxEl && !ctxEl.contains(e.target) && !(subEl && subEl.contains(e.target))) closeCtx(); }, true);
   document.addEventListener('contextmenu', e => {
-    if (e.target.closest('input, textarea, [contenteditable="true"]')) return;
     if (e.target.closest('#desktop, .win, #dock')) e.preventDefault();
   });
 
@@ -174,7 +169,7 @@
 
   /* ---------------- 浮层开关 ---------------- */
   const FLYOUTS = ['start', 'quick', 'notif', 'widgets'];
-  /* 快捷设置 / 通知中心 / 隐藏图标菜单：右边缘对齐程序坞右端 */
+  /* 快捷设置 / 通知中心 / 隐藏图标菜单：右边缘对齐任务栏右端 */
   function anchorToDock(f) {
     const r = $('#dock').getBoundingClientRect();
     f.style.right = Math.max(12, Math.round(innerWidth - r.right + 8)) + 'px';
@@ -194,7 +189,7 @@
     if (id === 'start' && open) setTimeout(() => { const i = $('#start .st-search input'); if (i && $('#start').dataset.view === 'home') i.focus(); }, 60);
   }
 
-  /* ---------------- 系统托盘（位于程序坞右段） ---------------- */
+  /* ---------------- 系统托盘（位于任务栏右段） ---------------- */
   const OVERFLOW = [
     ['security', 'Windows 安全中心', 'lock'],
     ['drive', '安全删除硬件', 'drive'],
@@ -203,16 +198,16 @@
   ];
   function initTray() {
     const t = $('#dock-tray');
+    $('#tray-widgets').innerHTML = `${Icon.app('weather')}<span>22°C</span>`;
     t.innerHTML = `
-      <button class="tray-btn" id="tray-widgets" data-fly="widgets" data-tip="小组件">${Icon.app('weather')}<span>22°C</span></button>
-      <button class="tray-btn" id="tray-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button>
       <button class="tray-btn" id="tray-overflow-btn" data-tip="显示隐藏的图标">${Icon.glyph('chevron-up')}</button>
       <button class="tray-btn" id="tray-onedrive" data-tip="OneDrive">${Icon.app('onedrive')}</button>
       <button class="tray-btn" id="tray-qs" data-fly="quick" data-tip="网络、音量与电池">${Icon.glyph('wifi')}${Icon.glyph('volume')}${Icon.glyph('battery')}</button>
       <button class="tray-btn" id="tray-ime" data-tip="输入法">中</button>
       <button class="tray-btn" id="tray-clock" data-fly="notif" data-tip="通知中心"><span class="time"></span><span class="date"></span></button>
-      <button class="tray-btn" id="tray-bell" data-fly="notif" data-tip="通知">${Icon.glyph('bell')}</button>
       <button class="tray-btn" id="tray-desktop" data-tip="显示桌面"></button>`;
+
+    $('#tray-widgets').addEventListener('click', () => toggle('widgets'));
 
     t.addEventListener('click', e => {
       const act = e.target.closest('[data-act]');
@@ -276,7 +271,7 @@
   }
 
   /* ---------------- 锁屏 / 登录 / 睡眠 / 关机 / 重启（Windows 11 官方流程） ----------------
-     lock ──点击/按键──▶ signin ──PIN──▶ 桌面
+     lock ──点击/按键──▶ 桌面（无密码）
      sleep ──唤醒──▶ lock
      shutdown ──▶ off ──开机──▶ boot ──▶ lock
      restart ──▶ boot ──▶ lock
@@ -303,8 +298,7 @@
     document.body.classList.toggle('locked', on);
     if (state === 'lock') { lkPaintClock(); LK.clock = setInterval(lkPaintClock, 1000); }
     else if (state === 'signin') {
-      L.querySelector('.lk-msg').textContent = '';
-      setTimeout(() => { const i = L.querySelector('.lk-pin input'); if (i) i.focus(); }, 60);
+      setTimeout(() => { const b = L.querySelector('[data-act="signin"]'); if (b) b.focus(); }, 60);
     } else if (state === 'shutdown') {
       L.querySelector('.lk-shutdown .lk-text').textContent = LK.pendingText;
       LK.timer = setTimeout(() => lkSet(LK.pending === 'restart' ? 'boot' : 'off'), 1800);
@@ -320,14 +314,7 @@
   const restart = () => { closeAll(); closeCtx(); LK.pending = 'restart'; LK.pendingText = '正在重启'; lkSet('shutdown'); };
 
   function lkSignIn() {
-    const L = lk(), inp = L.querySelector('.lk-pin input'), msg = L.querySelector('.lk-msg');
-    if (!inp.value.trim()) {
-      msg.textContent = `请输入${LK.mode}`;
-      msg.classList.remove('err'); void msg.offsetWidth; msg.classList.add('err');
-      inp.focus();
-      return;
-    }
-    inp.value = '';
+    /* 按需求不设置密码：单击登录按钮、用户头像或锁屏任意位置即可进入桌面 */
     lkSet('desktop');
   }
 
@@ -342,15 +329,10 @@
     if (act === 'signin') { lkSignIn(); return; }
     if (act === 'opts') {
       const r = btn.getBoundingClientRect();
-      contextMenu(r.left, r.bottom + 4, ['PIN', '密码', '图片密码'].map(m => ({
-        icon: LK.mode === m ? 'check' : 'user', label: m,
-        act: () => {
-          LK.mode = m;
-          const inp = L.querySelector('.lk-pin input');
-          inp.placeholder = m; inp.type = m === 'PIN' ? 'password' : 'text';
-          inp.focus();
-        }
-      })));
+      contextMenu(r.left, r.bottom + 4, [
+        { icon: 'check', label: '无密码登录（已启用）', dis: true },
+        { icon: 'user', label: `账户：${USER}`, dis: true }
+      ]);
       return;
     }
     if (act === 'ease') {
@@ -384,11 +366,8 @@
   }
 
   function lkKey(k) {
-    const inp = lk().querySelector('.lk-pin input');
-    if (k === '清空') inp.value = '';
-    else if (k === '⌫') inp.value = inp.value.slice(0, -1);
-    else if (inp.value.length < 12) inp.value += k;
-    inp.focus();
+    /* 无密码模式下屏幕键盘仅作为辅助功能演示，不再向 PIN 输入框写入 */
+    if (k === '⌫' || k === '清空') return;
   }
 
   function initLock() {
@@ -406,8 +385,7 @@
         <div class="lk-user">
           <div class="avatar">J</div>
           <div class="lk-name">${USER}</div>
-          <div class="lk-pin"><input type="password" placeholder="PIN" maxlength="12" autocomplete="off"><button class="lk-go" data-act="signin" aria-label="登录">${Icon.glyph('arrow-right')}</button></div>
-          <div class="lk-msg"></div>
+          <button class="lk-signin-btn" data-act="signin">${Icon.glyph('user')}<span>登录</span>${Icon.glyph('arrow-right')}</button>
           <button class="lk-opts" data-act="opts">登录选项</button>
         </div>
         <div class="lk-kbd" hidden>${['1', '2', '3', '4', '5', '6', '7', '8', '9', '清空', '0', '⌫'].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>
@@ -427,10 +405,12 @@
       <div class="lk-screen lk-off"></div>`;
 
     L.addEventListener('click', e => {
-      if (LK.state === 'lock') { lkSet('signin'); return; }
+      if (LK.state === 'lock') { lkSignIn(); return; }
       if (LK.state === 'sleep') { lkSet('lock'); return; }
       if (LK.state === 'off') { LK.pending = 'boot'; lkSet('boot'); return; }
       if (LK.state !== 'signin') return;
+      /* 点击用户区域或空白处直接登录；网络、电源和辅助功能按钮保持原行为 */
+      if (!e.target.closest('.lk-corner, .lk-net, .lk-kbd, .lk-opts, [data-act]')) { lkSignIn(); return; }
       const net = e.target.closest('[data-net]');
       if (net) {
         LK.net = net.dataset.net;
@@ -443,10 +423,10 @@
       const k = e.target.closest('[data-k]');
       if (k) lkKey(k.dataset.k);
     });
-    L.querySelector('.lk-pin input').addEventListener('keydown', e => { if (e.key === 'Enter') lkSignIn(); });
+    L.addEventListener('keydown', e => { if (e.key === 'Enter' && LK.state === 'signin' && !e.target.closest('.lk-corner')) lkSignIn(); });
     L.addEventListener('focusin', e => {
       if (!LK.narr) return;
-      const t = e.target.closest('input, button');
+      const t = e.target.closest('button');
       if (!t) return;
       L.querySelector('.lk-narr').textContent = '讲述人：' + (t.getAttribute('aria-label') || t.dataset.tip || t.placeholder || t.textContent.trim());
     });
@@ -459,7 +439,7 @@
       }
       e.preventDefault(); e.stopPropagation();
       if (e.repeat) return;
-      if (LK.state === 'lock') lkSet('signin');
+      if (LK.state === 'lock') lkSignIn();
       else if (LK.state === 'sleep') lkSet('lock');
       else if (LK.state === 'off') { LK.pending = 'boot'; lkSet('boot'); }
     }, true);
@@ -467,13 +447,11 @@
     lkSet('lock');   // 每次打开页面都先显示锁屏
   }
 
-  /* ---------------- 底部程序坞 ---------------- */
+  /* ---------------- 底部任务栏 ---------------- */
   function renderDock() {
     const host = $('#dock-items');
     const wins = WM.list();
-    const narrowDock = matchMedia('(max-width: 900px)').matches;
-    const phoneDock = matchMedia('(max-width: 760px), (max-height: 500px) and (pointer: coarse)').matches;
-    const order = phoneDock ? DOCK_PINNED.slice(0, 3) : narrowDock ? DOCK_PINNED.slice(0, 5) : [...DOCK_PINNED];
+    const order = [...DOCK_PINNED];
     wins.forEach(w => { if (!order.includes(w.appId)) order.push(w.appId); });
     const active = WM.active();
     const apps = order.map(id => {
@@ -482,7 +460,7 @@
       const isActive = active && active.appId === id;
       return `<button class="dk-btn ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
     }).join('');
-    host.innerHTML = `<button class="dk-btn dk-start" data-act="start" data-tip="开始">${Icon.app('windows-color')}</button><span class="dk-sep dk-sep-start"></span><div class="dk-apps">${apps}</div><span class="dk-sep dk-sep-end"></span><button class="dk-btn dk-taskview" data-act="taskview" data-tip="任务视图">${Icon.glyph('taskview')}</button><button class="dk-btn dk-recycle" data-act="recycle" data-tip="回收站">${Icon.app('recycle')}</button>`;
+    host.innerHTML = `<button class="dk-btn dk-start" data-act="start" data-tip="开始">${Icon.app('windows-color')}</button><button class="dk-btn dk-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button><button class="dk-btn dk-taskview" data-act="taskview" data-tip="任务视图">${Icon.glyph('taskview')}</button><span class="dk-sep"></span>${apps}`;
     if ($('#start').classList.contains('open')) host.querySelector('[data-act="start"]').classList.add('open');
   }
 
@@ -498,7 +476,10 @@
       if (!act) return;
       if (act.dataset.act === 'start') toggle('start');
       else if (act.dataset.act === 'taskview') WM.taskView();
-      else if (act.dataset.act === 'recycle') WM.openApp('explorer', { path: ['trash'] });
+      else if (act.dataset.act === 'search') {
+        toggle('start');
+        setTimeout(() => { const i = $('#start .st-search input'); if (i) { i.focus(); i.select(); } }, 80);
+      }
     });
     $('#dock-items').addEventListener('contextmenu', e => {
       const b = e.target.closest('[data-app]');
@@ -509,7 +490,7 @@
       contextMenu(e.clientX, e.clientY, [
         { icon: 'folder', label: a.name, act: () => openApp(id) },
         { sep: true },
-        { icon: 'pin', label: pinned ? '从程序坞取消固定' : '固定到程序坞', act: () => { const i = DOCK_PINNED.indexOf(id); if (i >= 0) DOCK_PINNED.splice(i, 1); else DOCK_PINNED.push(id); renderDock(); } },
+        { icon: 'pin', label: pinned ? '从任务栏取消固定' : '固定到任务栏', act: () => { const i = DOCK_PINNED.indexOf(id); if (i >= 0) DOCK_PINNED.splice(i, 1); else DOCK_PINNED.push(id); renderDock(); } },
         { icon: 'close', label: '关闭窗口', dis: !list.length, act: () => list.forEach(w => WM.close(w)) }
       ]);
     });
@@ -518,7 +499,7 @@
       contextMenu(e.clientX, e.clientY, [
         { icon: 'list', label: '任务管理器', act: () => openApp('taskmgr') },
         { sep: true },
-        { icon: 'settings', label: '程序坞设置', act: () => WM.openApp('settings', { page: 'taskbar' }) }
+        { icon: 'settings', label: '任务栏设置', act: () => WM.openApp('settings', { page: 'taskbar' }) }
       ]);
     });
     WM.onChange(renderDock);
@@ -931,8 +912,6 @@
       if (e.button !== 0 || e.target.closest('.dicon') || e.target.closest('.win')) return;
       closeAll(); closeCtx();
       select([]);
-      /* 触摸拖动用于滚动桌面，不画橡皮筋；框选保留给鼠标 / 触控板 */
-      if (e.pointerType === 'touch') return;
       const rb = $('#rubber');
       const sx = e.clientX, sy = e.clientY;
       let on = false;
@@ -996,145 +975,39 @@
     document.addEventListener('fs-change', renderDesktop);
   }
 
-  /* ---------------- 触屏（Win11 逻辑）：点按 = 选中/点击，双击 = 打开，长按 = 右键 ---------------- */
+  /* ---------------- 触屏（Win11 逻辑）：单击 = 左键选中，双击 = 打开，长按 = 右键菜单 ---------------- */
   function initTouch() {
-    const root = document.documentElement;
-    const coarse = matchMedia('(pointer: coarse)');
-    const syncInput = () => {
-      root.classList.toggle('touch-ui', coarse.matches || navigator.maxTouchPoints > 0);
-      root.classList.toggle('compact-ui', innerWidth <= 760);
-    };
-    syncInput();
-    coarse.addEventListener?.('change', syncInput);
-    addEventListener('resize', () => { syncInput(); renderDock(); });
-
-    const HOLD_MS = 500, MOVE_TOL = 12, DBL_MS = 330, DBL_DIST = 34;
-    let timer = null, start = null, lastTap = null;
+    const HOLD_MS = 520, MOVE_TOL = 10;
+    let timer = null, start = null;
 
     const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
     const clear = () => { if (timer) { clearTimeout(timer); timer = null; } start = null; };
-    const swallowNextClick = (alsoDouble = false) => {
-      const block = e => { e.stopPropagation(); e.preventDefault(); };
-      const onClick = e => { block(e); document.removeEventListener('click', onClick, true); };
-      const onDouble = e => { block(e); document.removeEventListener('dblclick', onDouble, true); };
+    // 长按触发右键后，吞掉随之而来的 click
+    const swallowNextClick = () => {
+      const onClick = e => { e.stopPropagation(); e.preventDefault(); document.removeEventListener('click', onClick, true); };
       document.addEventListener('click', onClick, true);
-      if (alsoDouble) document.addEventListener('dblclick', onDouble, true);
-      setTimeout(() => {
-        document.removeEventListener('click', onClick, true);
-        document.removeEventListener('dblclick', onDouble, true);
-      }, 500);
-    };
-    const openContext = (x, y, target) => {
-      const t = document.elementFromPoint(x, y) || target;
-      if (!t || t.closest('input, textarea, .cd-editor, .np-editor')) return false;
-      const ev = new MouseEvent('contextmenu', {
-        bubbles: true, cancelable: true, view: window,
-        clientX: x, clientY: y, button: 2, buttons: 2
-      });
-      t.dispatchEvent(ev);
-      /* preventDefault 或实际弹出自绘菜单都视为已处理 */
-      return ev.defaultPrevented || !!document.querySelector('.ctx');
+      setTimeout(() => document.removeEventListener('click', onClick, true), 450);
     };
 
     document.addEventListener('pointerdown', e => {
       if (!isTouch(e) || lockShown()) return;
       clear();
-      start = { x: e.clientX, y: e.clientY, target: e.target, id: e.pointerId, time: performance.now() };
+      start = { x: e.clientX, y: e.clientY, target: e.target };
       timer = setTimeout(() => {
         timer = null;
-        if (!start) return;
-        /* 可长按选择文本的编辑区、游戏画布、地图不弹系统右键 */
-        if (start.target.closest('input, textarea, .cd-editor, .np-editor, canvas, .fz-pad, .mc-touch')) return;
-        if (openContext(start.x, start.y, start.target) !== false) {
-          if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) { /* 不支持振动 */ } }
-          swallowNextClick();
-          const ring = $('#touch-ring');
-          if (ring) {
-            ring.style.left = start.x + 'px'; ring.style.top = start.y + 'px';
-            ring.classList.remove('run'); void ring.offsetWidth; ring.classList.add('run');
-          }
-        }
+        const t = document.elementFromPoint(start.x, start.y) || start.target;
+        swallowNextClick();
+        t.dispatchEvent(new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true, view: window,
+          clientX: start.x, clientY: start.y, button: 2, buttons: 2
+        }));
       }, HOLD_MS);
     }, true);
     document.addEventListener('pointermove', e => {
-      if (start && e.pointerId === start.id && isTouch(e) && Math.hypot(e.clientX - start.x, e.clientY - start.y) > MOVE_TOL) clear();
+      if (start && isTouch(e) && Math.hypot(e.clientX - start.x, e.clientY - start.y) > MOVE_TOL) clear();
     }, true);
-    document.addEventListener('pointerup', e => {
-      if (!start || e.pointerId !== start.id) return;
-      const tap = start; clear();
-      if (performance.now() - (tap.time || 0) > 900) return;
-      const now = performance.now();
-      const ic = tap.target.closest?.('.dicon, .ex-row, .ex-grid-item, .ex-tile');
-      const isOpenable = ic && !ic.hasAttribute('data-trash');
-      /* 第一次点按可能触发选中并重绘，因此用稳定标识而不是 DOM 节点判断同一项目 */
-      const key = ic ? (ic.dataset.id || (ic.dataset.name + '|' + ($('.ex-address')?.textContent || ''))) : '';
-      if (isOpenable && lastTap && lastTap.key === key && now - lastTap.t < DBL_MS && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < DBL_DIST) {
-        lastTap = null;
-        /* 再阻止浏览器生成的原生 click / dblclick，避免重复打开或重复前进 */
-        ic.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window, clientX: tap.x, clientY: tap.y }));
-        swallowNextClick(true);
-      } else if (isOpenable) {
-        lastTap = { key, t: now, x: tap.x, y: tap.y };
-      }
-    }, true);
+    document.addEventListener('pointerup', clear, true);
     document.addEventListener('pointercancel', clear, true);
-
-    // 双指轻点 = 右键；双指滚动交给原生 overflow / touch-action
-    const touches = new Map();
-    document.addEventListener('pointerdown', e => {
-      if (!isTouch(e) || lockShown()) return;
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
-      if (touches.size === 2) clear();
-    }, true);
-    document.addEventListener('pointerup', e => {
-      const was = touches.get(e.pointerId);
-      touches.delete(e.pointerId);
-      if (!was) return;
-      if (touches.size === 1 && performance.now() - was.t < 260) {
-        const other = [...touches.values()][0];
-        if (other && performance.now() - other.t < 400 && Math.hypot(was.x - other.x, was.y - other.y) < 80) {
-          openContext((was.x + other.x) / 2, (was.y + other.y) / 2, e.target);
-          swallowNextClick();
-        }
-      }
-    }, true);
-    document.addEventListener('pointercancel', e => touches.delete(e.pointerId), true);
-
-    // 软键盘弹出时压缩工作区，避免输入框和窗口底部被遮住
-    const vv = visualViewport;
-    let kbWin = null, kbPrev = null;
-    const onViewport = () => {
-      const inset = vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
-      root.style.setProperty('--kbd-inset', inset + 'px');
-      root.classList.toggle('keyboard-open', inset > 120);
-      const w = WM.active();
-      if (w && inset > 120) {
-        if (kbWin !== w) { kbWin = w; kbPrev = { ...w.rect }; }
-        const ae = document.activeElement;
-        if (ae && w.contentEl.contains(ae)) {
-          setTimeout(() => { try { ae.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) { /* ignore */ } }, 120);
-        }
-        WM.setRect(w, { x: w.rect.x, y: w.rect.y, width: w.rect.width, height: Math.max(240, innerHeight - inset - cssDock() - w.rect.y) });
-      } else if (inset <= 120 && kbWin) {
-        if (WM.get(kbWin.id)) {
-          const a = { w: innerWidth, h: innerHeight - cssDock() };
-          if (kbWin.maximized) WM.setRect(kbWin, { x: 0, y: 0, width: a.w, height: a.h });
-          else if (kbWin.snapped) WM.applySnap(kbWin, kbWin.snapped);
-          else if (kbPrev) WM.setRect(kbWin, kbPrev);
-        }
-        kbWin = null; kbPrev = null;
-      }
-      clearTimeout(window.__vvRz);
-      window.__vvRz = setTimeout(Wallpaper.render, 180);
-    };
-    const cssDock = () => {
-      const layer = $('#windows');
-      const b = layer && parseFloat(getComputedStyle(layer).bottom);
-      return Number.isFinite(b) ? b : 76;
-    };
-    vv?.addEventListener('resize', onViewport);
-    vv?.addEventListener('scroll', onViewport);
-    onViewport();
   }
 
   /* ---------------- 全局 ---------------- */
@@ -1152,7 +1025,7 @@
     initTouch();
     initLock();
 
-    // 程序坞自动隐藏时：鼠标移到底部边缘即可唤出
+    // 任务栏自动隐藏时：鼠标移到底部边缘即可唤出
     document.addEventListener('pointermove', e => {
       document.body.classList.toggle('dock-peek', e.clientY > innerHeight - 14);
     });

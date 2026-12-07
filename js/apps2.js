@@ -248,7 +248,6 @@
           <div class="vd-list"></div>
         </div>
         <div class="vd-stage">
-          <button class="icon-btn vd-mobile-menu" data-a="library" data-tip="影片库" style="position:absolute;left:10px;top:10px;z-index:5;background:rgba(0,0,0,.55);color:#fff">${Icon.glyph('list')}</button>
           <div class="vd-view">
             <canvas></canvas>
             <div class="vd-badge"></div>
@@ -376,9 +375,6 @@
         window.addEventListener('keydown', onKey);
         cl.add(() => window.removeEventListener('keydown', onKey));
 
-        q('.vd-stage').addEventListener('click', e => {
-          if (e.target.closest('[data-a="library"]')) q('.vd-lib').classList.toggle('open');
-        });
         q('.vd-ctl').addEventListener('click', e => {
           const b = e.target.closest('[data-a]');
           const r = e.target.closest('[data-rate]');
@@ -396,7 +392,7 @@
         });
         listEl.addEventListener('click', e => {
           const it = e.target.closest('.vd-item');
-          if (it) { load(+it.dataset.i); q('.vd-lib').classList.remove('open'); }
+          if (it) load(+it.dataset.i);
         });
         seek.addEventListener('pointerdown', () => { scrubbing = true; });
         seek.addEventListener('input', () => { time = +seek.value / 10; sync(); });
@@ -486,7 +482,7 @@
           <div class="mp-search textbox">${Icon.glyph('search')}<input placeholder="搜索地点或类别"></div>
           <div class="mp-list"></div>
           <div class="mp-route">
-            <div class="mp-rh">${Icon.glyph('flag')}<span>路线规划</span><button class="icon-btn mp-side-close" data-a="closeroute" data-tip="收起地点列表">${Icon.glyph('chevron-left')}</button></div>
+            <div class="mp-rh">${Icon.glyph('flag')}<span>路线规划</span></div>
             <div class="mp-row"><span class="mp-k">起点</span><select class="mp-sel" data-k="from" aria-label="起点"></select></div>
             <div class="mp-row"><span class="mp-k">终点</span><select class="mp-sel" data-k="to" aria-label="终点"></select></div>
             <div class="mp-seg" data-k="mode"><button data-m="drive">驾车</button><button data-m="walk">步行</button><button data-m="bus">公交</button></div>
@@ -496,7 +492,6 @@
         </div>
         <div class="mp-map">
           <canvas></canvas>
-          <button class="icon-btn mp-mobile-menu" data-a="places" data-tip="地点与路线" style="position:absolute;left:10px;top:10px;z-index:5;background:rgba(32,32,32,.9);color:#fff">${Icon.glyph('list')}</button>
           <div class="mp-tools">
             <div class="mp-seg" data-k="layer"><button data-l="road">道路</button><button data-l="sat">卫星</button><button data-l="terrain">地形</button></div>
             <div class="mp-zoom">
@@ -698,39 +693,14 @@
           return best;
         };
 
-        /* 拖拽平移 + 点击选中；触屏支持双指捏合缩放 */
+        /* 拖拽平移 + 点击选中 */
         let drag = null;
-        const pts = new Map();
-        let pinch = null, pinchMoved = false;
-        const twoPts = () => [...pts.values()];
-        const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
         cv.addEventListener('pointerdown', e => {
           if (e.button !== 0) return;
           try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件没有可捕获的指针 */ }
-          pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (pts.size === 2) {
-            const [a, b] = twoPts();
-            pinch = { d0: dist(a, b), z0: view.z, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
-            pinchMoved = true;
-            drag = null;
-            return;
-          }
           drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: 0 };
         });
         cv.addEventListener('pointermove', e => {
-          if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (pts.size >= 2 && pinch) {
-            const [a, b] = twoPts();
-            const d = Math.max(20, dist(a, b));
-            const r = cv.getBoundingClientRect();
-            const cx = (a.x + b.x) / 2 - r.left, cy = (a.y + b.y) / 2 - r.top;
-            const nz = clamp(pinch.z0 * d / pinch.d0, 0.45, 3.2);
-            view.x = clamp(view.x, 0, MP.W); view.y = clamp(view.y, 0, MP.H);
-            zoomAt(cx, cy, nz / view.z);
-            pinchMoved = true;
-            draw();
-            return;
-          }
           if (!drag) return;
           const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
           drag.moved = Math.max(drag.moved, Math.hypot(dx, dy));
@@ -739,33 +709,24 @@
           draw();
         });
         const endDrag = e => {
-          pts.delete(e.pointerId);
-          if (pinch) {
-            if (pts.size < 2) { pinch = null; drag = null; }
-            return;
-          }
           if (!drag) return;
           const moved = drag.moved;
           drag = null;
-          if (moved < 5 && !pinchMoved) {
+          if (moved < 5) {
             const r = cv.getBoundingClientRect();
             const p = hitTest(e.clientX - r.left, e.clientY - r.top);
             select(p ? p.id : null, false);
             draw();
           }
-          if (!pts.size) setTimeout(() => { pinchMoved = false; }, 80);
         };
         cv.addEventListener('pointerup', endDrag);
-        cv.addEventListener('pointercancel', endDrag);
+        cv.addEventListener('pointercancel', () => { drag = null; });
         cv.addEventListener('wheel', e => {
           e.preventDefault();
           const r = cv.getBoundingClientRect();
           zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 1 / 1.15);
         }, { passive: false });
 
-        q('.mp-map').addEventListener('click', e => {
-          if (e.target.closest('[data-a="places"]')) q('.mp-side').classList.toggle('open');
-        });
         q('.mp-tools').addEventListener('click', e => {
           const l = e.target.closest('[data-l]');
           const a = e.target.closest('[data-a]');
@@ -780,14 +741,13 @@
           const a = e.target.closest('[data-a]');
           if (m) { route.mode = m.dataset.m; plan(); return; }
           if (!a) return;
-          if (a.dataset.a === 'closeroute') { q('.mp-side').classList.remove('open'); return; }
           if (a.dataset.a === 'swap') { const t = route.from; route.from = route.to; route.to = t; sels.from.value = route.from; sels.to.value = route.to; plan(); }
           else if (a.dataset.a === 'clear') { route.from = route.to = ''; sels.from.value = ''; sels.to.value = ''; plan(); }
         });
         sels.from.addEventListener('change', () => { route.from = sels.from.value; plan(); });
         sels.to.addEventListener('change', () => { route.to = sels.to.value; plan(); });
         q('.mp-search input').addEventListener('input', e => { query = e.target.value; renderList(); draw(); });
-        listEl.addEventListener('click', e => { const it = e.target.closest('.mp-item'); if (it) { select(it.dataset.id, true); q('.mp-side').classList.remove('open'); } });
+        listEl.addEventListener('click', e => { const it = e.target.closest('.mp-item'); if (it) select(it.dataset.id, true); });
         info.addEventListener('click', e => {
           const a = e.target.closest('[data-a]');
           if (!a || !sel) return;
@@ -892,7 +852,6 @@ console.log('formatTime(125) =', formatTime(125));
         </div>
         <div class="cd-main">
           <div class="cd-toolbar">
-            <button class="icon-btn cd-mobile-menu" data-a="files" data-tip="文件列表">${Icon.glyph('list')}</button>
             <button class="btn" data-a="new">${Icon.glyph('plus')}新建文件</button>
             <button class="btn" data-a="save">${Icon.glyph('save')}保存</button>
             <button class="btn accent" data-a="run">${Icon.glyph('play')}运行</button>
@@ -1043,13 +1002,12 @@ console.log('formatTime(125) =', formatTime(125));
         };
         tree.addEventListener('click', e => {
           const n = e.target.closest('.cd-node.file');
-          if (n) { openFile(n.dataset.name); q('.cd-side').classList.remove('open'); }
+          if (n) openFile(n.dataset.name);
         });
         q('.cd-side-h').addEventListener('click', e => { if (e.target.closest('[data-a="refresh"]')) { renderTree(); say('文件树已刷新'); } });
         q('.cd-toolbar').addEventListener('click', e => {
           const b = e.target.closest('[data-a]');
           if (!b) return;
-          if (b.dataset.a === 'files') { q('.cd-side').classList.toggle('open'); return; }
           if (b.dataset.a === 'new') newFile();
           else if (b.dataset.a === 'save') save();
           else if (b.dataset.a === 'run') run();
@@ -1730,19 +1688,6 @@ console.log('formatTime(125) =', formatTime(125));
               <button class="btn" data-a="reset">${Icon.glyph('refresh')}重置世界</button>
             </div>
           </div>
-          <div class="mc-touch">
-            <div class="mc-pad">
-              <button data-k="up" aria-label="跳跃">${Icon.glyph('chevron-up')}</button>
-              <button data-k="left" aria-label="向左移动">${Icon.glyph('chevron-left')}</button>
-              <button data-k="down" aria-label="向下">${Icon.glyph('chevron-down')}</button>
-              <button data-k="right" aria-label="向右移动">${Icon.glyph('chevron-right')}</button>
-            </div>
-            <div class="mc-actions">
-              <button class="mc-act" data-t="place">放置</button>
-              <button class="mc-act" data-t="break">破坏</button>
-              <button class="mc-act jump" data-t="jump">跳</button>
-            </div>
-          </div>
           <div class="mc-note"></div>
         </div>
         <div class="mc-hot"></div>
@@ -1784,61 +1729,36 @@ console.log('formatTime(125) =', formatTime(125));
           return [Math.floor((e.clientX - r.left) / TS + cam.x), Math.floor((e.clientY - r.top) / TS + cam.y)];
         };
         const reach = (tx, ty) => Math.hypot(tx + 0.5 - (p.x + p.w / 2), ty + 0.5 - (p.y + p.h / 2)) <= 6;
-        const breakAt = (tx, ty) => {
-          if (tx < 0 || ty < 0 || tx >= WW || ty >= HH) return;
-          if (!reach(tx, ty)) { note('距离太远，够不到那个方块'); return; }
-          const cur = at(tx, ty);
-          if (cur === 0) return;
-          if (cur === 9) { note('基岩无法破坏'); return; }
-          set(tx, ty, 0);
-          broken++;
-          const hb = hot.find(x => x.id === cur);
-          if (hb && cfg.mode !== '创造') hb.n++;
-          note(`破坏了${MC_BLOCKS[cur].name}`);
-          renderHot(); syncHud(); draw();
-        };
-        const placeAt = (tx, ty) => {
-          if (tx < 0 || ty < 0 || tx >= WW || ty >= HH) return;
-          if (!reach(tx, ty)) { note('距离太远，够不到那个方块'); return; }
-          if (at(tx, ty) !== 0) { note('那里已经有方块了'); return; }
-          const b = hot[slot];
-          if (cfg.mode !== '创造' && b.n <= 0) { note(`${MC_BLOCKS[b.id].name}已经用完`); return; }
-          if (tx + 1 > p.x && tx < p.x + p.w && ty + 1 > p.y && ty < p.y + p.h) { note('不能把方块放在自己身上'); return; }
-          set(tx, ty, b.id);
-          if (cfg.mode !== '创造') b.n--;
-          placed++;
-          note(`放置了${MC_BLOCKS[b.id].name}`);
-          renderHot(); syncHud(); draw();
-        };
 
         cv.addEventListener('pointermove', e => { const t = tileAt(e); hover = reach(t[0], t[1]) ? t : null; });
         cv.addEventListener('pointerleave', () => { hover = null; });
         cv.addEventListener('contextmenu', e => e.preventDefault());
         cv.addEventListener('pointerdown', e => {
           const [tx, ty] = tileAt(e);
+          if (tx < 0 || ty < 0 || tx >= WW || ty >= HH) return;
+          if (!reach(tx, ty)) { note('距离太远，够不到那个方块'); return; }
+          const creative = cfg.mode === '创造';
           const placing = e.button === 2 || mode === 'place';
-          if (placing) placeAt(tx, ty); else breakAt(tx, ty);
-        });
-        /* 触屏虚拟方向键与动作键：支持多点同时按住 */
-        const touchKey = (b, down) => {
-          const k = b.dataset.k || (b.dataset.t === 'jump' ? 'up' : null);
-          if (k) keys[k] = down;
-        };
-        root.querySelectorAll('.mc-pad button, .mc-act').forEach(b => {
-          b.addEventListener('pointerdown', e => {
-            e.preventDefault(); e.stopPropagation();
-            try { b.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-            touchKey(b, true);
-            if (b.dataset.t === 'break' || b.dataset.t === 'place') {
-              const tx = Math.floor(p.x + p.w / 2 + p.face * 1.7);
-              const ty = Math.floor(p.y + p.h * 0.55);
-              if (b.dataset.t === 'place') placeAt(tx, ty); else breakAt(tx, ty);
-            }
-          });
-          const up = e => { e.preventDefault(); touchKey(b, false); };
-          b.addEventListener('pointerup', up);
-          b.addEventListener('pointercancel', up);
-          b.addEventListener('lostpointercapture', () => touchKey(b, false));
+          if (placing) {
+            if (at(tx, ty) !== 0) { note('那里已经有方块了'); return; }
+            const b = hot[slot];
+            if (!creative && b.n <= 0) { note(`${MC_BLOCKS[b.id].name}已经用完`); return; }
+            if (tx + 1 > p.x && tx < p.x + p.w && ty + 1 > p.y && ty < p.y + p.h) { note('不能把方块放在自己身上'); return; }
+            set(tx, ty, b.id);
+            if (!creative) b.n--;
+            placed++;
+            note(`放置了${MC_BLOCKS[b.id].name}`);
+          } else {
+            const cur = at(tx, ty);
+            if (cur === 0) return;
+            if (cur === 9) { note('基岩无法破坏'); return; }
+            set(tx, ty, 0);
+            broken++;
+            const hb = hot.find(x => x.id === cur);
+            if (hb && !creative) hb.n++;
+            note(`破坏了${MC_BLOCKS[cur].name}`);
+          }
+          renderHot(); syncHud(); draw();
         });
         hotEl.addEventListener('click', e => {
           const s = e.target.closest('.mc-slot');
