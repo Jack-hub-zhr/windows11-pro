@@ -100,22 +100,55 @@
       startDrag(w, e);
     });
 
-    // 标题栏按钮：逐按钮直接绑定，避免事件冒泡或重绘导致点击丢失
+    // 标题栏按钮：逐按钮直接绑定。触摸在 pointerup 执行，避免长按/轻微移动后
+    // 浏览器不生成 click；鼠标和键盘仍使用原生 click。
     el.querySelectorAll('.win-caption .cap').forEach(b => {
       b.type = 'button';
-      b.addEventListener('pointerdown', e => { e.stopPropagation(); focus(w); });
-      b.addEventListener('click', e => {
-        e.preventDefault();
-        e.stopPropagation();
+      let touch = null, skipClick = false, skipTimer = 0;
+      const activate = () => {
         const act = b.dataset.act;
         if (act === 'min') minimize(w);
         else if (act === 'max') toggleMax(w);
         else if (act === 'close') close(w);
+      };
+      b.addEventListener('pointerdown', e => {
+        e.stopPropagation();
+        focus(w);
+        if (e.pointerType === 'mouse') skipClick = false;
+        if (e.pointerType === 'touch' || e.pointerType === 'pen') {
+          touch = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          try { b.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+      });
+      b.addEventListener('pointerup', e => {
+        if (!touch || touch.id !== e.pointerId) return;
+        const r = b.getBoundingClientRect();
+        const inside = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        const drift = Math.hypot(e.clientX - touch.x, e.clientY - touch.y);
+        touch = null;
+        if (!inside || drift > 24) return;
+        e.preventDefault();
+        e.stopPropagation();
+        skipClick = true;
+        clearTimeout(skipTimer);
+        skipTimer = setTimeout(() => { skipClick = false; }, 800);
+        activate();
+      });
+      b.addEventListener('pointercancel', () => { touch = null; });
+      b.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        // 键盘 click（detail=0）和真实鼠标操作不使用触摸去重状态。
+        if (e.detail === 0) { activate(); return; }
+        // 触摸已在 pointerup 执行，忽略随后到来的兼容 click，避免关闭两次或最小化后又还原。
+        if (skipClick || e.pointerType === 'touch') { skipClick = false; return; }
+        activate();
       });
     });
     const maxBtn = el.querySelector('.cap-max');
     let hoverTimer = null;
-    maxBtn.addEventListener('pointerenter', () => {
+    maxBtn.addEventListener('pointerenter', e => {
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') return;
       hoverTimer = setTimeout(() => showSnapFlyout(w, maxBtn), 420);
     });
     maxBtn.addEventListener('pointerleave', () => { clearTimeout(hoverTimer); hideSnapFlyout(); });

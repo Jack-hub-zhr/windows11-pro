@@ -746,6 +746,7 @@
 
   /* ---------------- 桌面图标：系统图标 + 全部应用 + 桌面文件夹内的文件 ---------------- */
   const desk = { view: 'medium', sort: 'default', sel: new Set(), editing: null, clip: null };
+  let lastTouchLongPress = 0;
   const HIDDEN = new Set();      // 已删除的系统 / 应用图标
   const EXTRA = [];              // 粘贴出来的快捷方式副本
   const RENAMES = {};            // 系统 / 应用图标的自定义名称
@@ -882,9 +883,50 @@
       if (e.ctrlKey || e.metaKey) { desk.sel.has(id) ? desk.sel.delete(id) : desk.sel.add(id); select(desk.sel); return; }
       select([id]);
     });
+    let lastTouchTap = null, touchStart = null, touchOpenedAt = 0, suppressClick = false, lastPointer = 'mouse';
+    host.addEventListener('pointerdown', e => {
+      lastPointer = e.pointerType || 'mouse';
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      const ic = e.target.closest('.dicon');
+      if (!ic || e.target.closest('input, textarea')) return;
+      touchStart = { id: e.pointerId, ic, x: e.clientX, y: e.clientY };
+      suppressClick = false;
+    });
+    host.addEventListener('pointerup', e => {
+      if (!touchStart || touchStart.id !== e.pointerId) return;
+      const start = touchStart;
+      touchStart = null;
+      const ic = start.ic;
+      if (!ic.isConnected || performance.now() - lastTouchLongPress < 700) { lastTouchTap = null; return; }
+      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 28) { lastTouchTap = null; return; }
+      const now = performance.now();
+      const last = lastTouchTap;
+      const repeated = last && last.id === ic.dataset.id && now - last.time <= 650 && Math.hypot(e.clientX - last.x, e.clientY - last.y) <= 44;
+      if (repeated) {
+        lastTouchTap = null;
+        touchOpenedAt = now;
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 500);
+        select([ic.dataset.id]);
+        const it = deskItems().find(x => x.id === ic.dataset.id);
+        if (it) it.open();
+      } else {
+        lastTouchTap = { id: ic.dataset.id, time: now, x: e.clientX, y: e.clientY };
+      }
+    });
+    host.addEventListener('pointercancel', () => { touchStart = null; });
+    host.addEventListener('click', e => {
+      if (e.pointerType === 'mouse') suppressClick = false;
+      if (!suppressClick || e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      suppressClick = false;
+    }, true);
     host.addEventListener('dblclick', e => {
       const ic = e.target.closest('.dicon');
       if (!ic) return;
+      // 触摸双击已在 pointerup 打开，忽略浏览器补发的 dblclick。
+      if (lastPointer !== 'mouse' && performance.now() - touchOpenedAt < 800) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       const it = deskItems().find(x => x.id === ic.dataset.id);
       if (it) it.open();
     });
@@ -977,26 +1019,36 @@
 
   /* ---------------- 触屏（Win11 逻辑）：单击 = 左键选中，双击 = 打开，长按 = 右键菜单 ---------------- */
   function initTouch() {
-    const HOLD_MS = 520, MOVE_TOL = 10;
+    const HOLD_MS = 520, MOVE_TOL = 12;
     let timer = null, start = null;
 
     const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
     const clear = () => { if (timer) { clearTimeout(timer); timer = null; } start = null; };
-    // 长按触发右键后，吞掉随之而来的 click
+    const canLongPress = t => {
+      if (t.closest('input, textarea, select, [contenteditable="true"]')) return false;
+      if (t.closest('#dock-items [data-app], #tray-clock')) return true;
+      if (t.closest('.cap, button, .wtab, .wtab-new, [data-restore], [data-purge]')) return false;
+      return !!t.closest('#desktop, .ex-list, .win-titlebar, #dock');
+    };
+    // 长按触发右键后，吞掉随之而来的 click；普通按钮不建立长按计时器。
     const swallowNextClick = () => {
       const onClick = e => { e.stopPropagation(); e.preventDefault(); document.removeEventListener('click', onClick, true); };
       document.addEventListener('click', onClick, true);
-      setTimeout(() => document.removeEventListener('click', onClick, true), 450);
+      setTimeout(() => document.removeEventListener('click', onClick, true), 650);
     };
 
     document.addEventListener('pointerdown', e => {
-      if (!isTouch(e) || lockShown()) return;
+      if (!isTouch(e) || lockShown() || !canLongPress(e.target)) return;
       clear();
       start = { x: e.clientX, y: e.clientY, target: e.target };
       timer = setTimeout(() => {
         timer = null;
         const t = document.elementFromPoint(start.x, start.y) || start.target;
+        // 移动到按钮或不支持上下文菜单的区域时不发菜单。
+        if (!canLongPress(t)) return;
+        if (t.closest('.dicon')) lastTouchLongPress = performance.now();
         swallowNextClick();
+        if (navigator.vibrate) navigator.vibrate(10);
         t.dispatchEvent(new MouseEvent('contextmenu', {
           bubbles: true, cancelable: true, view: window,
           clientX: start.x, clientY: start.y, button: 2, buttons: 2

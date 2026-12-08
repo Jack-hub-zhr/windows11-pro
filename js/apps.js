@@ -320,11 +320,52 @@
           else st.sel = new Set([name]);
           updateSelection();
         });
+        let touchStart = null, lastTouchTap = null, touchOpenedAt = 0, suppressClick = false, lastPointer = 'mouse';
+        const activateRow = row => {
+          if (row.dataset.path) go(row.dataset.path.split('|'));
+          else openItem(row.dataset.name);
+        };
+        list.addEventListener('pointerdown', e => {
+          lastPointer = e.pointerType || 'mouse';
+          if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+          const row = e.target.closest('[data-name]');
+          if (!row || e.target.closest('input, button, [data-restore], [data-purge]')) return;
+          touchStart = { id: e.pointerId, row, x: e.clientX, y: e.clientY };
+          suppressClick = false;
+        });
+        list.addEventListener('pointerup', e => {
+          if (!touchStart || touchStart.id !== e.pointerId) return;
+          const start = touchStart;
+          touchStart = null;
+          const row = start.row;
+          if (!row.isConnected || document.querySelector('.ctx')) { lastTouchTap = null; return; }
+          if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 28) { lastTouchTap = null; return; }
+          const now = performance.now(), last = lastTouchTap;
+          const repeated = last && last.name === row.dataset.name && now - last.time <= 650 && Math.hypot(e.clientX - last.x, e.clientY - last.y) <= 44;
+          if (!repeated) {
+            lastTouchTap = { name: row.dataset.name, time: now, x: e.clientX, y: e.clientY };
+            return;
+          }
+          lastTouchTap = null;
+          touchOpenedAt = now;
+          suppressClick = true;
+          setTimeout(() => { suppressClick = false; }, 500);
+          st.sel = new Set([row.dataset.name]);
+          activateRow(row);
+        });
+        list.addEventListener('pointercancel', () => { touchStart = null; });
+        list.addEventListener('click', e => {
+          if (e.pointerType === 'mouse') suppressClick = false;
+          if (!suppressClick || e.pointerType === 'mouse') return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          suppressClick = false;
+        }, true);
         list.addEventListener('dblclick', e => {
           const row = e.target.closest('[data-name]');
           if (!row) return;
-          if (row.dataset.path) go(row.dataset.path.split('|'));
-          else openItem(row.dataset.name);
+          if (lastPointer !== 'mouse' && performance.now() - touchOpenedAt < 800) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+          activateRow(row);
         });
         list.addEventListener('contextmenu', e => {
           e.preventDefault(); e.stopPropagation();
