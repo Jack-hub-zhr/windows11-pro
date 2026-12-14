@@ -9,6 +9,133 @@
   const el = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const p2 = n => String(n).padStart(2, '0');
+  const dayKey = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const clone = value => { try { return JSON.parse(JSON.stringify(value)); } catch (_) { return value; } };
+
+  /* ---------------- 与应用共用的本地存储 ----------------
+     外壳只读写 shell 字段；settings 与 apps.js 的 SET 是同一份对象快照。
+     storage 事件负责其他标签页，app-settings-external 负责当前页面。 */
+  const STORE_KEY = 'win11-web-apps-v2';
+  const nativeGetItem = Storage.prototype.getItem;
+  const nativeSetItem = Storage.prototype.setItem;
+  const pendingSettings = new Map();
+  let settingsCache = null;
+  let shellWrite = false;
+  let appKnownStore = diskStore();
+  function emitExternalSettings(before, after, source) {
+    if (!before || !after || typeof before !== 'object' || typeof after !== 'object') return;
+    const patch = {};
+    new Set([...Object.keys(before), ...Object.keys(after)]).forEach(k => {
+      if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) patch[k] = after[k];
+    });
+    if (!Object.keys(patch).length) return;
+    queueMicrotask(() => {
+      try {
+        document.dispatchEvent(new CustomEvent('app-settings-external', {
+          detail: { key: Object.keys(patch)[0], value: patch[Object.keys(patch)[0]], patch, source }
+        }));
+      } catch (_) {}
+    });
+  }
+  function diskStore() {
+    try { return JSON.parse(nativeGetItem.call(localStorage, STORE_KEY) || '{}') || {}; }
+    catch (_) { return {}; }
+  }
+  /* apps.js 持有自己的旧 appStore 快照并整体写回。对外壳刚更新、而应用并未
+     主动修改的顶层键/设置键采用磁盘新值；应用真正改变的键（含重置删除）
+     正常接收。只合并这一已知存储，不拦截任何点击或其他 localStorage 键。 */
+  const sameJSON = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const SHELL_OWNED_KEYS = new Set(['shell', 'shellNotifications', 'calendarSelected', 'shellCalendarFilter', 'shellNewsIndex']);
+  function mergeStaleSnapshot(incoming, current, known) {
+    if (shellWrite || !incoming || typeof incoming !== 'object') return incoming;
+    const mergeObject = (next, disk, base, isSettings) => {
+      if (!next || typeof next !== 'object') return next;
+      if (!disk || typeof disk !== 'object' || !base || typeof base !== 'object') return next;
+      Object.keys(disk).forEach(k => {
+        const appUnchanged = sameJSON(next[k], base[k]);
+        const diskChanged = !sameJSON(disk[k], base[k]);
+        if (appUnchanged && diskChanged) {
+          if (disk[k] === undefined) delete next[k];
+          else next[k] = disk[k];
+        } else if (!(k in next) && sameJSON(base[k], undefined) && diskChanged) {
+          next[k] = disk[k];
+        }
+      });
+      if (isSettings) {
+        pendingSettings.forEach((p, k) => {
+          const nextValue = next[k];
+          if (sameJSON(nextValue, p.value)) p.confirmed = true;
+          else if (sameJSON(nextValue, p.base) && !p.confirmed) next[k] = disk[k];
+          else pendingSettings.delete(k);
+        });
+      }
+      return next;
+    };
+    SHELL_OWNED_KEYS.forEach(k => { if (current[k] !== undefined) incoming[k] = current[k]; });
+    Object.keys(current).forEach(k => {
+      if (SHELL_OWNED_KEYS.has(k)) return;
+      if (!(k in incoming) && !(k in known) && current[k] !== undefined) incoming[k] = current[k];
+      else if (k in incoming) {
+        const appUnchanged = sameJSON(incoming[k], known[k]);
+        const diskChanged = !sameJSON(current[k], known[k]);
+        if (appUnchanged && diskChanged) incoming[k] = current[k];
+      }
+    });
+    if (incoming.settings) incoming.settings = mergeObject(incoming.settings, current.settings, known.settings, true);
+    return incoming;
+  }
+  try {
+    Storage.prototype.setItem = function (key, raw) {
+      if (this === localStorage && key === STORE_KEY) {
+        try {
+          const incoming = JSON.parse(String(raw));
+          const current = diskStore();
+          if (incoming && typeof incoming === 'object' && current && typeof current === 'object') {
+            const beforeSettings = appKnownStore.settings || {};
+            mergeStaleSnapshot(incoming, current, appKnownStore);
+            if (!shellWrite) {
+              if (incoming.settings) emitExternalSettings(beforeSettings, incoming.settings, 'app');
+              appKnownStore = clone(incoming);
+            }
+            raw = JSON.stringify(incoming);
+          }
+        } catch (_) { /* 非 JSON 或损坏数据走原始写入 */ }
+      }
+      return nativeSetItem.call(this, key, raw);
+    };
+  } catch (_) { /* 某些隐私环境禁止改写原型；仍可使用普通读写 */ }
+  let appStore = diskStore();
+  function readStore(key, fallback) {
+    appStore = diskStore();
+    try {
+      const value = appStore[key];
+      return value === undefined ? clone(fallback) : value;
+    } catch (_) { return clone(fallback); }
+  }
+  function writeStore(key, value) {
+    appStore = diskStore();
+    appStore[key] = value;
+    shellWrite = true;
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(appStore)); } catch (_) { /* 隐私模式/配额：保留内存状态 */ }
+    finally { shellWrite = false; }
+  }
+  function readSettings() {
+    if (!settingsCache) settingsCache = Object.assign({}, diskStore().settings || {});
+    return Object.assign({}, settingsCache);
+  }
+  function patchSettings(patch, eventKey) {
+    const before = readSettings();
+    Object.entries(patch).forEach(([key, value]) => pendingSettings.set(key, { base: before[key], value }));
+    const settings = Object.assign({}, before, patch);
+    settingsCache = settings;
+    writeStore('settings', settings);
+    try {
+      document.dispatchEvent(new CustomEvent('app-settings-external', {
+        detail: { key: eventKey || Object.keys(patch)[0], value: patch[eventKey || Object.keys(patch)[0]], patch, source: 'shell' }
+      }));
+    } catch (_) {}
+    syncShellSettings();
+  }
 
   /* ---------------- 应用清单 ---------------- */
   const USER = 'Jack';
@@ -41,8 +168,18 @@
     { id: 'taskmgr', name: '任务管理器', icon: 'taskmgr', key: 'R' }
   ];
   const APP = Object.fromEntries(APPS.map(a => [a.id, a]));
-  const DOCK_PINNED = ['explorer', 'edge', 'store', 'settings', 'notepad', 'terminal', 'calculator', 'photos'];
+  const DEFAULT_DOCK_PINNED = ['explorer', 'edge', 'store', 'settings', 'notepad', 'terminal', 'calculator', 'photos'];
+  const DEFAULT_START_PINNED = ['explorer', 'edge', 'store', 'settings', 'notepad', 'calculator', 'terminal', 'photos', 'music', 'video', 'map', 'code', 'xbox', 'solitaire', 'minecraft', 'forza', 'weather', 'todo'];
+  const shellState = readStore('shell', {});
+  const stateArray = (value, fallback) => Array.isArray(value) ? value.filter(x => typeof x === 'string') : clone(fallback);
+  const DOCK_PINNED = stateArray(shellState.dockPinned, DEFAULT_DOCK_PINNED).filter(id => APP[id]);
+  const START_PINNED = stateArray(shellState.startPinned, DEFAULT_START_PINNED).filter(id => APP[id]);
+  const START_REC_HIDDEN = new Set(stateArray(shellState.recommendedDismissed, []));
   const DESKTOP_PATH = ['C:', '用户', USER, '桌面'];
+  const saveShell = patch => {
+    Object.assign(shellState, patch);
+    writeStore('shell', shellState);
+  };
   const RECOMMENDED = [
     { name: '会议纪要.txt', sub: '刚刚', icon: 'txt', path: DESKTOP_PATH },
     { name: '季度经营报告.docx', sub: '2 小时前', icon: 'doc', path: ['C:', '用户', USER, '文档'] },
@@ -52,10 +189,98 @@
     { name: 'Win11 壁纸合集.zip', sub: '11月30日', icon: 'zip', path: ['C:', '用户', USER, '下载'] }
   ].map(r => Object.assign(r, { open: () => FSUtil.openEntry(r.path, r.name) }));
 
-  function openApp(id) {
-    const w = WM.openApp(id);
-    if (!w) toast('Windows', '无法打开该应用。');
+  function openApp(id, opts) {
+    const w = WM.openApp(id, opts);
+    if (w) revealWindowDesktop(w);
+    else toast('Windows', '无法打开该应用。');
     return w;
+  }
+
+  /* 设置搜索索引指向 apps.js 已实现的真实页面；关键词同时覆盖常用控件。 */
+  const SETTINGS_INDEX = [
+    ['system', '系统', '显示 声音 通知 电源 存储 多任务 远程 关于 电脑名称'],
+    ['display', '显示', '屏幕 亮度 夜间 模式 缩放 分辨率 方向 显示器'],
+    ['sound', '声音', '音量 静音 扬声器 耳机 麦克风 测试音'],
+    ['notification', '通知', '警报 请勿打扰 专注 清除通知'],
+    ['power', '电源和电池', '睡眠 节电 关机 重启 电池'],
+    ['storage', '存储', '磁盘 空间 临时文件 清理'],
+    ['multitask', '多任务处理', '贴靠 窗口 任务视图 alt tab'],
+    ['about', '系统信息', '关于 设备 处理器 内存 电脑名称 windows 版本'],
+    ['bluetooth', '蓝牙和设备', '蓝牙 配对 设备 鼠标 键盘 耳机'],
+    ['devices', '设备', '打印机 扫描仪 鼠标 键盘 删除设备'],
+    ['printers', '打印机和扫描仪', '打印 扫描 队列 默认打印机'],
+    ['network', '网络和 Internet', 'wifi wlan 无线 网络 internet 飞行模式'],
+    ['wifi', 'WLAN', 'wifi wlan 无线 热点 连接 网络'],
+    ['ethernet', '以太网', '网线 网络 ip dns dhcp'],
+    ['vpn', 'VPN', '虚拟专用网 代理 工作网络'],
+    ['hotspot', '移动热点', '共享网络 热点 wifi'],
+    ['proxy', '代理', '代理服务器 网络地址'],
+    ['personalization', '个性化', '背景 颜色 主题 锁屏 字体 外观 壁纸'],
+    ['background', '背景', '壁纸 桌面 图片 主题'],
+    ['colors', '颜色', '强调色 主题色 深色 模式'],
+    ['theme', '主题', '强调色 深色 桌面主题'],
+    ['lockscreen', '锁屏界面', '锁定 壁纸 锁屏 状态'],
+    ['taskbar', '任务栏', '自动隐藏 任务视图按钮 任务管理器 居中'],
+    ['fonts', '字体', '字体 segoe 雅黑'],
+    ['apps', '应用', '安装 卸载 默认应用 可选功能'],
+    ['installedApps', '已安装的应用', '应用 程序 卸载 重置'],
+    ['defaultApps', '默认应用', 'txt 图片 浏览器 文件关联'],
+    ['optionalApps', '可选功能', '语言 功能 组件 安装'],
+    ['accounts', '帐户', '用户 账户 头像 电子邮件 登录'],
+    ['yourInfo', '你的信息', '账户名称 头像 颜色 个人资料'],
+    ['emailAccounts', '电子邮件和帐户', '邮件 同步 microsoft 账户'],
+    ['signin', '登录选项', 'pin 密码 hello 无密码 账户安全'],
+    ['time', '时间和语言', '日期 时间 语言 区域 时钟'],
+    ['dateTime', '日期和时间', '时钟 时区 24小时 自动同步'],
+    ['language', '语言和区域', '显示语言 国家 地区 格式'],
+    ['extraClocks', '附加时钟', '时区 东京 伦敦 纽约'],
+    ['gaming', '游戏', 'game bar 游戏模式 xbox 捕获'],
+    ['captures', '捕获', '截图 录制 游戏 保存位置'],
+    ['accessibility', '辅助功能', '讲述人 放大镜 对比度 文本 键盘 鼠标'],
+    ['vision', '视觉', '文本大小 对比度 讲述人 动画'],
+    ['hearing', '听觉', '实时字幕 音频警报 声音'],
+    ['interaction', '交互', '粘滞键 鼠标键 键盘'],
+    ['keyboard', '键盘', '粘滞键 筛选键 重复延迟 光标'],
+    ['privacy', '隐私和安全性', '安全 位置 相机 麦克风 诊断 权限'],
+    ['security', 'Windows 安全中心', ' defender 杀毒 实时保护 扫描 威胁'],
+    ['searchPrivacy', '搜索权限', '安全搜索 历史记录 清除搜索'],
+    ['diagnostics', '诊断和反馈', '诊断数据 广告 id 反馈'],
+    ['update', 'Windows 更新', '更新 检查 重启 补丁'],
+    ['windowsUpdate', 'Windows 更新', '检查更新 历史记录 暂停'],
+    ['delivery', '传递优化', '下载 上传 更新 带宽'],
+    ['updateOptions', '高级选项', '更新历史 重启通知 其他 microsoft 更新']
+  ].map(([page, title, keywords]) => ({ page, title, keywords }));
+  const SETTINGS_PARENT = {};
+  ['display', 'sound', 'notification', 'power', 'storage', 'multitask', 'remote', 'about'].forEach(p => { SETTINGS_PARENT[p] = 'system'; });
+  ['bluetooth', 'devices', 'printers'].forEach(p => { SETTINGS_PARENT[p] = 'bluetooth'; });
+  ['wifi', 'ethernet', 'vpn', 'hotspot', 'proxy'].forEach(p => { SETTINGS_PARENT[p] = 'network'; });
+  ['background', 'colors', 'theme', 'lockscreen', 'taskbar', 'fonts'].forEach(p => { SETTINGS_PARENT[p] = 'personalization'; });
+  ['installedApps', 'defaultApps', 'optionalApps', 'appAdvanced'].forEach(p => { SETTINGS_PARENT[p] = 'apps'; });
+  ['yourInfo', 'emailAccounts', 'signin'].forEach(p => { SETTINGS_PARENT[p] = 'accounts'; });
+  ['dateTime', 'language', 'extraClocks'].forEach(p => { SETTINGS_PARENT[p] = 'time'; });
+  ['captures'].forEach(p => { SETTINGS_PARENT[p] = 'gaming'; });
+  ['vision', 'hearing', 'interaction', 'keyboard'].forEach(p => { SETTINGS_PARENT[p] = 'accessibility'; });
+  ['security', 'searchPrivacy', 'diagnostics'].forEach(p => { SETTINGS_PARENT[p] = 'privacy'; });
+  ['windowsUpdate', 'delivery', 'updateOptions'].forEach(p => { SETTINGS_PARENT[p] = 'update'; });
+
+  function openSettings(page) {
+    closeAll();
+    const existing = WM.list().find(w => w.appId === 'settings' && !w.closing);
+    if (!existing) return WM.openApp('settings', { page: page || 'system' });
+    WM.focus(existing);
+    if (!page) return existing;
+    const root = existing.el;
+    const parent = SETTINGS_PARENT[page] || page;
+    const nav = root.querySelector(`.set-nav-item[data-id="${parent}"]`);
+    if (nav) nav.click();
+    setTimeout(() => {
+      if (!WM.get(existing.id)) return;
+      const target = root.querySelector(`[data-go="${page}"]`);
+      if (target) target.click();
+      else if (parent === page && nav) nav.click();
+      else WM.openApp('settings', { page });
+    }, 30);
+    return existing;
   }
 
   /* ---------------- 提示框 ---------------- */
@@ -80,11 +305,22 @@
   });
 
   /* ---------------- 通知气泡 ---------------- */
-  function toast(title, body) {
+  function toast(title, body, options) {
     const host = $('#toast-host');
-    const t = el(`<div class="toast"><div class="t">${esc(title)}</div><div class="b">${esc(body || '')}</div></div>`);
-    host.appendChild(t);
-    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 220); }, 3600);
+    const opts = options || {};
+    const silent = readSettings().dnd === true;
+    if (!silent) {
+      const t = el(`<div class="toast"><div class="t">${esc(title)}</div><div class="b">${esc(body || '')}</div></div>`);
+      host.appendChild(t);
+      setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 220); }, 3600);
+    }
+    // 清除通知的确认提示不应再次进入通知中心。
+    if (opts.record !== false && title !== '通知' && Array.isArray(NOTIFS)) {
+      NOTIFS.unshift({ id: `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, app: title, icon: 'bell', time: '刚刚', title, body: String(body || ''), toast: true });
+      NOTIFS = NOTIFS.slice(0, 40);
+      saveNotifs();
+      if ($('#notif .nc-shell-list')) renderNotifications();
+    }
   }
 
   /* ---------------- 右键菜单 ---------------- */
@@ -110,6 +346,7 @@
         row.addEventListener('pointerenter', () => {
           if (subEl) subEl.remove();
           subEl = buildMenu(it.sub);
+          subEl.classList.toggle('on-lock', lockShown());
           document.body.appendChild(subEl);
           const r = row.getBoundingClientRect(), b = subEl.getBoundingClientRect();
           subEl.style.left = Math.min(innerWidth - b.width - 6, r.right + 2) + 'px';
@@ -126,6 +363,7 @@
   function contextMenu(x, y, items) {
     closeCtx();
     ctxEl = buildMenu(items);
+    ctxEl.classList.toggle('on-lock', lockShown());
     document.body.appendChild(ctxEl);
     const b = ctxEl.getBoundingClientRect();
     ctxEl.style.left = Math.max(6, Math.min(x, innerWidth - b.width - 6)) + 'px';
@@ -186,7 +424,178 @@
     if (open && (id === 'quick' || id === 'notif')) anchorToDock(f);
     f.classList.toggle('open', open);
     document.querySelectorAll(id === 'start' ? '[data-act="start"]' : `[data-fly="${id}"]`).forEach(b => b.classList.toggle('open', open));
+    if (open && taskViewOpen) closeTaskView();
+    if (open && id === 'start') clearStartSearch();
+    if (open && id === 'notif') { NOTIFS = readStore('shellNotifications', NOTIFS); renderNotifications(); renderCalendar(); }
+    if (open && id === 'widgets') renderWidgetTodos();
+    if (open && id === 'quick') syncShellSettings();
     if (id === 'start' && open) setTimeout(() => { const i = $('#start .st-search input'); if (i && $('#start').dataset.view === 'home') i.focus(); }, 60);
+  }
+
+  /* ---------------- 任务视图与虚拟桌面 ----------------
+     窗口仍由 WM 统一创建；外壳仅记录窗口所属桌面并控制可见性。 */
+  const desks = Array.isArray(shellState.desktops) && shellState.desktops.length
+    ? shellState.desktops.filter(d => d && d.id).slice(0, 8).map((d, i) => ({ id: String(d.id), name: String(d.name || `桌面 ${i + 1}`).slice(0, 24) }))
+    : [{ id: 'd1', name: '桌面 1' }];
+  let activeDesk = desks.some(d => d.id === shellState.activeDesktop) ? shellState.activeDesktop : desks[0].id;
+  const winDesk = new Map();
+  let taskViewOpen = false;
+  let deskSeq = Math.max(1, ...desks.map(d => +String(d.id).replace(/\D/g, '') || 0)) + 1;
+
+  function deskOf(w) {
+    if (!winDesk.has(w.id)) winDesk.set(w.id, activeDesk);
+    return winDesk.get(w.id);
+  }
+  function saveDesks() {
+    saveShell({ desktops: desks, activeDesktop: activeDesk });
+  }
+  function syncDeskVisibility() {
+    WM.list().forEach(w => {
+      const hidden = !taskViewOpen && deskOf(w) !== activeDesk;
+      w.el.classList.toggle('vd-hidden', hidden);
+    });
+  }
+  function onWindowsChanged() {
+    WM.list().forEach(w => { if (!winDesk.has(w.id)) winDesk.set(w.id, activeDesk); });
+    syncDeskVisibility();
+  }
+  function revealWindowDesktop(w) {
+    if (!w) return;
+    const id = deskOf(w);
+    if (id !== activeDesk && desks.some(d => d.id === id)) {
+      activeDesk = id; saveDesks(); syncDeskVisibility(); renderDock();
+    }
+    w.el.classList.remove('vd-hidden');
+  }
+  function closeTaskView() {
+    if (!taskViewOpen) return;
+    taskViewOpen = false;
+    const host = $('#taskview');
+    host.classList.remove('open');
+    host.innerHTML = '';
+    syncDeskVisibility();
+  }
+  function windowCard(w) {
+    const a = APP[w.appId] || { name: w.title || w.appId, icon: 'apps' };
+    return `<div class="tv-win-card ${w.minimized ? 'min' : ''}" data-tv-win="${esc(w.id)}" role="button" tabindex="0">
+      <button class="tv-win-close" data-tv-close="${esc(w.id)}" data-tip="关闭">${Icon.glyph('close')}</button>
+      <div class="tv-win-preview">${Icon.app(w.icon || a.icon)}<span>${esc(w.title || a.name)}</span></div>
+      <div class="tv-win-name">${Icon.app(w.icon || a.icon)}<span>${esc(w.title || a.name)}</span></div>
+    </div>`;
+  }
+  function renderTaskView() {
+    const host = $('#taskview');
+    const current = WM.list().filter(w => deskOf(w) === activeDesk);
+    host.innerHTML = `<div class="tv-virtual-bar">
+        <div class="tv-desktop-list">${desks.map(d => {
+          const count = WM.list().filter(w => deskOf(w) === d.id).length;
+          return `<div class="tv-desktop ${d.id === activeDesk ? 'active' : ''}">
+            ${desks.length > 1 ? `<button class="tv-desk-close" data-tv-del="${esc(d.id)}" data-tip="关闭桌面并转移窗口" aria-label="关闭${esc(d.name)}">${Icon.glyph('close')}</button>` : ''}
+            <button class="tv-desktop-main" data-tv-desk="${esc(d.id)}" data-tip="单击切换，双击重命名${esc(d.name)}">
+              <span class="tv-desktop-screen">${Icon.glyph('apps')}<i>${count}</i></span><span>${esc(d.name)}</span></button></div>`;
+        }).join('')}</div>
+        <button class="tv-new-desktop" data-tv-new title="新建桌面">${Icon.glyph('plus')}<span>新建桌面</span></button>
+      </div>
+      <div class="tv-windows">${current.length ? current.map(windowCard).join('') : '<div class="tv-empty">当前桌面没有打开的窗口</div>'}</div>
+      <div class="tv-hint">点击窗口切换 · Ctrl + Win + ←/→ 切换桌面 · Esc 退出</div>`;
+  }
+  function openTaskView() {
+    if (lockShown()) return;
+    closeAll(); closeCtx();
+    taskViewOpen = true;
+    WM.list().forEach(w => w.el.classList.remove('vd-hidden'));
+    $('#taskview').classList.add('open');
+    renderTaskView();
+  }
+  function toggleTaskView(force) {
+    const next = force === undefined ? !taskViewOpen : !!force;
+    if (next) openTaskView(); else closeTaskView();
+  }
+  function switchDesktop(id, fromTaskView) {
+    if (!desks.some(d => d.id === id)) return;
+    activeDesk = id;
+    saveDesks();
+    if (fromTaskView) { closeTaskView(); }
+    syncDeskVisibility();
+    renderDock();
+    const next = WM.list().filter(w => deskOf(w) === id && !w.minimized).sort((a, b) => (+b.el.style.zIndex || 0) - (+a.el.style.zIndex || 0))[0];
+    if (next) WM.focus(next);
+    if (taskViewOpen) renderTaskView();
+  }
+  function createDesktop() {
+    if (desks.length >= 8) { toast('虚拟桌面', '最多可创建 8 个桌面。'); return; }
+    const d = { id: 'd' + Date.now().toString(36) + deskSeq++, name: `桌面 ${desks.length + 1}` };
+    desks.push(d); activeDesk = d.id; saveDesks(); closeTaskView(); syncDeskVisibility(); renderDock();
+    toast('虚拟桌面', `已创建并切换到“${d.name}”。`);
+  }
+  function removeDesktop(id) {
+    if (desks.length <= 1) { toast('虚拟桌面', '至少保留一个桌面。'); return; }
+    const index = desks.findIndex(d => d.id === id);
+    if (index < 0) return;
+    const target = desks[index - 1] || desks[index + 1];
+    WM.list().forEach(w => { if (deskOf(w) === id) winDesk.set(w.id, target.id); });
+    desks.splice(index, 1);
+    if (activeDesk === id) activeDesk = target.id;
+    saveDesks(); syncDeskVisibility(); renderTaskView(); renderDock();
+    toast('虚拟桌面', `已关闭该桌面，窗口已移至“${target.name}”。`);
+  }
+  function renameDesktop(id) {
+    const d = desks.find(x => x.id === id);
+    if (!d) return;
+    closeCtx();
+    const mask = el(`<div class="shell-dialog-mask" role="dialog" aria-modal="true" aria-label="重命名桌面">
+      <div class="shell-dialog"><div class="title">重命名桌面</div>
+        <input class="textbox" maxlength="24" aria-label="桌面名称" value="${esc(d.name)}">
+        <div class="actions"><button class="btn" data-cancel>取消</button><button class="btn accent" data-ok>重命名</button></div>
+      </div></div>`);
+    document.body.appendChild(mask);
+    const input = mask.querySelector('input');
+    const done = save => {
+      const name = input.value.trim();
+      if (save && name) { d.name = name.slice(0, 24); saveDesks(); renderTaskView(); }
+      mask.remove();
+    };
+    mask.addEventListener('click', e => {
+      if (e.target === mask || e.target.closest('[data-cancel]')) done(false);
+      if (e.target.closest('[data-ok]')) done(true);
+    });
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+    setTimeout(() => { input.focus(); input.select(); }, 30);
+  }
+  function initTaskView() {
+    WM.onChange(onWindowsChanged);
+    const host = $('#taskview');
+    host.addEventListener('click', e => {
+      const close = e.target.closest('[data-tv-close]');
+      if (close) {
+        e.stopPropagation();
+        const w = WM.get(close.dataset.tvClose);
+        if (w) WM.close(w);
+        setTimeout(renderTaskView, 160);
+        return;
+      }
+      const delDesk = e.target.closest('[data-tv-del]');
+      if (delDesk) { e.stopPropagation(); removeDesktop(delDesk.dataset.tvDel); return; }
+      const d = e.target.closest('[data-tv-desk]');
+      if (d) { switchDesktop(d.dataset.tvDesk, true); return; }
+      if (e.target.closest('[data-tv-new]')) { createDesktop(); return; }
+      const card = e.target.closest('[data-tv-win]');
+      if (card) {
+        const w = WM.get(card.dataset.tvWin);
+        if (w) { closeTaskView(); revealWindowDesktop(w); WM.focus(w); }
+        return;
+      }
+      if (e.target === host || e.target.classList.contains('tv-windows')) closeTaskView();
+    });
+    host.addEventListener('dblclick', e => {
+      const d = e.target.closest('[data-tv-desk]');
+      if (d) renameDesktop(d.dataset.tvDesk);
+    });
+    host.addEventListener('keydown', e => {
+      const card = e.target.closest('[data-tv-win]');
+      if (card && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); card.click(); }
+    });
+    saveDesks();
   }
 
   /* ---------------- 系统托盘（位于任务栏右段） ---------------- */
@@ -196,16 +605,67 @@
     ['user', '输入指示', 'user'],
     ['globe', '位置', 'globe']
   ];
+  const trayState = {
+    ime: shellState.ime === '英' ? '英' : '中',
+    oneDrive: Object.assign({ paused: false, lastSync: '刚刚' }, shellState.oneDrive || {})
+  };
+  function saveTray() {
+    saveShell({ ime: trayState.ime, oneDrive: trayState.oneDrive });
+  }
+  function setIme(value, notify) {
+    trayState.ime = value === '英' ? '英' : '中';
+    saveTray();
+    document.querySelectorAll('#tray-ime, .lk-cbtn[data-act="ime"]').forEach(b => { b.textContent = trayState.ime; });
+    $('#tray-ime')?.setAttribute('aria-label', trayState.ime === '中' ? '中文输入法，点击切换到英文' : '英文输入法，点击切换到中文');
+    if (notify) toast('输入法', trayState.ime === '中' ? '已切换到中文（简体）· 微软拼音' : '已切换到英文（美国）');
+  }
+  function renderTrayStatus() {
+    const s = readSettings();
+    const qs = $('#tray-qs');
+    if (qs) {
+      const wifiIcon = s.airplane ? 'airplane' : s.wifiOn === false ? 'globe' : 'wifi';
+      const volIcon = s.mute || !s.volume ? 'volume-mute' : 'volume';
+      qs.innerHTML = `${Icon.glyph(wifiIcon)}${Icon.glyph(volIcon)}${Icon.glyph('battery')}`;
+      qs.dataset.tip = s.airplane ? '飞行模式已开启' : s.wifiOn === false ? 'WLAN 已关闭' : (s.wifiNetwork || '网络、音量与电池');
+      qs.setAttribute('aria-label', '快捷设置');
+    }
+    const od = $('#tray-onedrive');
+    if (od) {
+      od.classList.toggle('paused', !!trayState.oneDrive.paused);
+      od.dataset.tip = trayState.oneDrive.paused ? 'OneDrive 同步已暂停' : 'OneDrive · 所有文件已同步';
+    }
+    setIme(trayState.ime, false);
+  }
+  function showOneDrive(x, y) {
+    const od = trayState.oneDrive;
+    contextMenu(x, y, [
+      { icon: 'cloud', label: od.paused ? 'OneDrive 同步已暂停' : `OneDrive · ${od.lastSync || '已是最新'}` , dis: true },
+      { icon: 'folder', label: '打开 OneDrive 文件夹', act: () => openApp('explorer', { path: ['OneDrive'] }) },
+      { icon: 'refresh', label: od.paused ? '恢复同步' : '立即同步', act: () => {
+        if (od.paused) od.paused = false;
+        od.lastSync = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        saveTray(); renderTrayStatus();
+        toast('OneDrive', '已检查本地虚拟 OneDrive 文件夹；未连接真实云端账户。');
+      } },
+      { icon: 'clock', label: od.paused ? '继续同步' : '暂停同步 2 小时', act: () => {
+        od.paused = !od.paused;
+        saveTray(); renderTrayStatus();
+        toast('OneDrive', od.paused ? '同步状态已暂停（仅保存演示状态）。' : '已恢复同步状态。');
+      } },
+      { sep: true },
+      { icon: 'settings', label: 'OneDrive 账户设置', act: () => openSettings('emailAccounts') }
+    ]);
+  }
   function initTray() {
     const t = $('#dock-tray');
     $('#tray-widgets').innerHTML = `${Icon.app('weather')}<span>22°C</span>`;
     t.innerHTML = `
-      <button class="tray-btn" id="tray-overflow-btn" data-tip="显示隐藏的图标">${Icon.glyph('chevron-up')}</button>
-      <button class="tray-btn" id="tray-onedrive" data-tip="OneDrive">${Icon.app('onedrive')}</button>
-      <button class="tray-btn" id="tray-qs" data-fly="quick" data-tip="网络、音量与电池">${Icon.glyph('wifi')}${Icon.glyph('volume')}${Icon.glyph('battery')}</button>
-      <button class="tray-btn" id="tray-ime" data-tip="输入法">中</button>
+      <button class="tray-btn" id="tray-overflow-btn" data-tip="显示隐藏的图标" aria-label="显示隐藏的图标">${Icon.glyph('chevron-up')}</button>
+      <button class="tray-btn" id="tray-onedrive" data-tip="OneDrive" aria-label="OneDrive">${Icon.app('onedrive')}</button>
+      <button class="tray-btn" id="tray-qs" data-fly="quick" data-tip="网络、音量与电池" aria-label="快捷设置"></button>
+      <button class="tray-btn" id="tray-ime" data-tip="输入法" aria-label="输入法">中</button>
       <button class="tray-btn" id="tray-clock" data-fly="notif" data-tip="通知中心"><span class="time"></span><span class="date"></span></button>
-      <button class="tray-btn" id="tray-desktop" data-tip="显示桌面"></button>`;
+      <button class="tray-btn" id="tray-desktop" data-tip="显示桌面" aria-label="显示桌面"></button>`;
 
     $('#tray-widgets').addEventListener('click', () => toggle('widgets'));
 
@@ -227,46 +687,55 @@
         e.target.closest('#tray-overflow-btn').classList.toggle('open', open);
         return;
       }
-      if (e.target.closest('#tray-ime')) {
-        const b = e.target.closest('#tray-ime');
-        b.textContent = b.textContent === '中' ? '英' : '中';
-        toast('输入法', b.textContent === '中' ? '已切换到中文（简体）' : '已切换到英文');
-        return;
+      if (e.target.closest('#tray-ime')) { setIme(trayState.ime === '中' ? '英' : '中', true); return; }
+      if (e.target.closest('#tray-onedrive')) {
+        const r = e.target.closest('#tray-onedrive').getBoundingClientRect();
+        closeAll(); showOneDrive(Math.max(8, r.right - 230), r.top - 190); return;
       }
-      if (e.target.closest('#tray-onedrive')) { closeAll(); WM.openApp('explorer', { path: ['OneDrive'] }); return; }
       if (e.target.closest('#tray-desktop')) { closeAll(); WM.minimizeAll(); return; }
+    });
+    t.addEventListener('contextmenu', e => {
+      const od = e.target.closest('#tray-onedrive');
+      if (od) { e.preventDefault(); e.stopPropagation(); showOneDrive(e.clientX, e.clientY); return; }
+      if (!e.target.closest('#tray-clock')) return;
+      e.preventDefault();
+      contextMenu(e.clientX, e.clientY, [
+        { icon: 'clock', label: '调整日期和时间', act: () => openSettings('dateTime') },
+        { icon: 'bell', label: '通知设置', act: () => openSettings('notification') },
+        { icon: 'settings', label: '任务栏设置', act: () => openSettings('taskbar') }
+      ]);
     });
 
     const ov = $('#tray-overflow');
-    ov.innerHTML = OVERFLOW.map(([id, tipText, ic]) => `<button class="tray-btn" data-o="${id}" data-tip="${tipText}">${Icon.glyph(ic)}</button>`).join('');
+    ov.innerHTML = OVERFLOW.map(([id, tipText, ic]) => `<button class="tray-btn" data-o="${id}" data-tip="${tipText}" aria-label="${tipText}">${Icon.glyph(ic)}</button>`).join('');
     ov.addEventListener('click', e => {
       const b = e.target.closest('[data-o]');
       if (!b) return;
       const k = b.dataset.o;
       closeAll();
-      if (k === 'security') WM.openApp('settings', { page: 'privacy' });
-      else if (k === 'drive') toast('安全删除硬件', '没有可安全删除的设备。');
-      else if (k === 'user') toast('输入指示', '中文（简体）· 微软拼音');
-      else if (k === 'globe') openApp('map');
-    });
-
-    t.addEventListener('contextmenu', e => {
-      if (!e.target.closest('#tray-clock')) return;
-      contextMenu(e.clientX, e.clientY, [
-        { icon: 'clock', label: '调整日期和时间', act: () => WM.openApp('settings', { page: 'time' }) },
-        { icon: 'bell', label: '通知和操作中心设置', act: () => WM.openApp('settings', { page: 'notification' }) },
-        { icon: 'settings', label: '任务栏设置', act: () => WM.openApp('settings', { page: 'taskbar' }) }
-      ]);
+      if (k === 'security') openSettings('security');
+      else if (k === 'drive') toast('安全删除硬件', '没有可安全删除的存储设备。');
+      else if (k === 'user') openSettings('language');
+      else if (k === 'globe') {
+        const s = readSettings();
+        contextMenu(Math.max(8, b.getBoundingClientRect().left - 150), b.getBoundingClientRect().top - 116, [
+          { icon: 'globe', label: `定位服务：${s.locationAccess === false ? '关' : '开'}`, act: () => patchSettings({ locationAccess: s.locationAccess === false }, 'locationAccess') },
+          { icon: 'settings', label: '隐私和安全性设置', act: () => openSettings('privacy') }
+        ]);
+      }
     });
 
     tickClock();
+    renderTrayStatus();
     setInterval(tickClock, 1000);
   }
 
   function tickClock() {
     const d = new Date();
+    const s = readSettings();
+    const hour = s.timeFormat === '12 小时' ? ((d.getHours() + 11) % 12 + 1) : d.getHours();
     const t = $('#tray-clock .time'), dt = $('#tray-clock .date');
-    if (t) t.textContent = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    if (t) t.textContent = `${p2(hour)}:${p2(d.getMinutes())}${s.timeFormat === '12 小时' ? (d.getHours() < 12 ? ' AM' : ' PM') : ''}`;
     if (dt) dt.textContent = `${d.getMonth() + 1}月${d.getDate()}日 ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()]}`;
   }
 
@@ -276,7 +745,13 @@
      shutdown ──▶ off ──开机──▶ boot ──▶ lock
      restart ──▶ boot ──▶ lock
      -------------------------------------------------------------------------- */
-  const LK = { state: 'desktop', timer: null, clock: null, pending: 'shutdown', pendingText: '正在关机', narr: false, zoom: false, kbd: false, net: 'Office-5G', mode: 'PIN' };
+  const LK = {
+    state: 'desktop', timer: null, clock: null, pending: 'shutdown', pendingText: '正在关机',
+    narr: readSettings().narrator === true,
+    zoom: shellState.lockZoom === true,
+    kbd: shellState.lockKeyboard === true,
+    mode: '无密码', kbdBuffer: ''
+  };
   const NETS = ['Office-5G', 'Guest', 'iPhone 热点'];
   const lk = () => $('#lock');
   const lockShown = () => lk().classList.contains('show');
@@ -298,6 +773,14 @@
     document.body.classList.toggle('locked', on);
     if (state === 'lock') { lkPaintClock(); LK.clock = setInterval(lkPaintClock, 1000); }
     else if (state === 'signin') {
+      const account = readSettings(), name = account.accountName || USER;
+      L.querySelector('.lk-name').textContent = name;
+      const avatar = L.querySelector('.lk-user .avatar');
+      avatar.textContent = name.trim()[0] || 'J';
+      avatar.style.background = account.avatarColor || '#0078d4';
+      L.querySelector('.lk-netname').textContent = account.wifiNetwork || (account.wifiOn === false ? 'WLAN 已关闭' : '网络');
+      L.querySelector('.lk-net').hidden = true;
+      lkSyncEase();
       setTimeout(() => { const b = L.querySelector('[data-act="signin"]'); if (b) b.focus(); }, 60);
     } else if (state === 'shutdown') {
       L.querySelector('.lk-shutdown .lk-text').textContent = LK.pendingText;
@@ -320,8 +803,25 @@
 
   function lkRenderNet() {
     const box = lk().querySelector('.lk-net');
-    box.innerHTML = '<h4>网络</h4>' + NETS.map(n =>
-      `<div class="lk-net-item" data-net="${esc(n)}">${Icon.glyph('wifi')}<span>${esc(n)}</span>${n === LK.net ? '<span class="st">已连接</span>' : ''}</div>`).join('');
+    const s = readSettings();
+    const current = s.wifiNetwork || '';
+    box.innerHTML = `<h4>网络 · ${s.wifiOn === false ? 'WLAN 已关闭' : '选择可用网络'}</h4>
+      <div class="lk-net-item" data-net-action="wifi">${Icon.glyph(s.wifiOn === false ? 'globe' : 'wifi')}<span>WLAN</span><span class="st">${s.airplane ? '飞行模式' : s.wifiOn === false ? '关' : '开'}</span></div>` +
+      (s.wifiOn === false || s.airplane ? '' : NETS.map(n =>
+        `<button class="lk-net-item" data-net="${esc(n)}">${Icon.glyph('wifi')}<span>${esc(n)}</span>${n === current ? '<span class="st">已连接</span>' : ''}</button>`).join('')) +
+      `<div class="lk-net-item" data-net-action="settings">${Icon.glyph('settings')}<span>网络和 Internet 设置</span></div>`;
+  }
+
+  function lkSyncEase() {
+    const L = lk();
+    L.querySelector('.lk-signin').classList.toggle('zoom', LK.zoom);
+    L.querySelector('.lk-kbd').hidden = !LK.kbd;
+    L.querySelector('.lk-narr').hidden = !LK.narr;
+    if (LK.narr && !L.querySelector('.lk-narr').textContent) L.querySelector('.lk-narr').textContent = '讲述人：已开启。按登录按钮即可进入桌面。';
+  }
+  function lkPersistEase() {
+    saveShell({ lockZoom: LK.zoom, lockKeyboard: LK.kbd });
+    if (LK.narr !== readSettings().narrator) patchSettings({ narrator: LK.narr }, 'narrator');
   }
 
   function lkAct(act, btn) {
@@ -331,16 +831,18 @@
       const r = btn.getBoundingClientRect();
       contextMenu(r.left, r.bottom + 4, [
         { icon: 'check', label: '无密码登录（已启用）', dis: true },
-        { icon: 'user', label: `账户：${USER}`, dis: true }
+        { icon: 'user', label: `账户：${readSettings().accountName || USER}`, dis: true },
+        { icon: 'accessibility', label: `讲述人${LK.narr ? '（已开启）' : '（已关闭）'}`, act: () => { LK.narr = !LK.narr; lkSyncEase(); lkPersistEase(); } }
       ]);
       return;
     }
     if (act === 'ease') {
       const r = btn.getBoundingClientRect();
-      contextMenu(r.left - 120, r.top - 150, [
-        { icon: 'mic', label: `讲述人${LK.narr ? '（已开启）' : ''}`, act: () => { LK.narr = !LK.narr; L.querySelector('.lk-narr').hidden = !LK.narr; L.querySelector('.lk-narr').textContent = '讲述人：已开启'; } },
-        { icon: 'zoom-in', label: `放大镜${LK.zoom ? '（已开启）' : ''}`, act: () => { LK.zoom = !LK.zoom; L.querySelector('.lk-signin').classList.toggle('zoom', LK.zoom); } },
-        { icon: 'grid', label: `屏幕键盘${LK.kbd ? '（已开启）' : ''}`, act: () => { LK.kbd = !LK.kbd; L.querySelector('.lk-kbd').hidden = !LK.kbd; } }
+      contextMenu(Math.max(8, r.left - 150), r.top - 164, [
+        { icon: 'mic', label: `讲述人${LK.narr ? ' ✓' : ''}`, act: () => { LK.narr = !LK.narr; lkSyncEase(); lkPersistEase(); } },
+        { icon: 'zoom-in', label: `放大镜（登录区缩放）${LK.zoom ? ' ✓' : ''}`, act: () => { LK.zoom = !LK.zoom; lkSyncEase(); lkPersistEase(); } },
+        { icon: 'grid', label: `屏幕键盘${LK.kbd ? ' ✓' : ''}`, act: () => { LK.kbd = !LK.kbd; lkSyncEase(); lkPersistEase(); } },
+        { icon: 'settings', label: '辅助功能设置', act: () => { lkSet('desktop'); openSettings('accessibility'); } }
       ]);
       return;
     }
@@ -359,15 +861,17 @@
       if (!box.hidden) lkRenderNet();
       return;
     }
-    if (act === 'ime') {
-      btn.textContent = btn.textContent === '中' ? '英' : '中';
-      return;
-    }
+    if (act === 'ime') { setIme(trayState.ime === '中' ? '英' : '中', false); return; }
   }
 
   function lkKey(k) {
-    /* 无密码模式下屏幕键盘仅作为辅助功能演示，不再向 PIN 输入框写入 */
-    if (k === '⌫' || k === '清空') return;
+    /* 无密码账户不需要输入；屏幕键盘提供真实按键反馈，Enter/清空可登录或清除演示缓冲。 */
+    if (k === '清空') { LK.kbdBuffer = ''; return; }
+    if (k === '⌫') { LK.kbdBuffer = LK.kbdBuffer.slice(0, -1); return; }
+    if (k === '登录' || k === 'Enter') { lkSignIn(); return; }
+    LK.kbdBuffer = (LK.kbdBuffer + k).slice(-32);
+    const out = lk().querySelector('.lk-kbd-buffer');
+    if (out) out.textContent = LK.kbdBuffer ? `已输入 ${'•'.repeat(Math.min(LK.kbdBuffer.length, 12))}（无需密码，点击登录）` : '无密码账户，直接选择登录';
   }
 
   function initLock() {
@@ -375,24 +879,32 @@
     const dots = n => Array.from({ length: n }, (_, i) =>
       `<i style="transform:rotate(${(i * 360 / n).toFixed(1)}deg) translateY(-17px);animation-delay:${(-i * 1.2 / n).toFixed(2)}s"></i>`).join('');
     const logo = Icon.app('windows-color');
+    const account = readSettings();
+    const accountName = account.accountName || USER;
+    const keyboardRows = ['1234567890⌫', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].map(row =>
+      `<div class="lk-kbd-row">${[...row].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>`).join('') +
+      `<div class="lk-kbd-row"><button data-k="清空">清空</button><button data-k="中/英">中/英</button><button class="space" data-k="空格">空格</button><button class="primary" data-k="登录">登录</button></div>`;
     L.innerHTML = `
       <div class="lk-screen lk-lock">
         <div class="lk-time"></div><div class="lk-date"></div>
         <div class="lk-hint">${Icon.glyph('chevron-up')}</div>
       </div>
       <div class="lk-screen lk-signin">
-        <div class="lk-narr" hidden></div>
+        <div class="lk-narr" hidden aria-live="polite"></div>
         <div class="lk-user">
-          <div class="avatar">J</div>
-          <div class="lk-name">${USER}</div>
+          <div class="avatar" style="background:${esc(account.avatarColor || '#0078d4')}">${esc(accountName.trim()[0] || 'J')}</div>
+          <div class="lk-name">${esc(accountName)}</div>
           <button class="lk-signin-btn" data-act="signin">${Icon.glyph('user')}<span>登录</span>${Icon.glyph('arrow-right')}</button>
           <button class="lk-opts" data-act="opts">登录选项</button>
         </div>
-        <div class="lk-kbd" hidden>${['1', '2', '3', '4', '5', '6', '7', '8', '9', '清空', '0', '⌫'].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>
+        <div class="lk-kbd" hidden aria-label="屏幕键盘">
+          <div class="lk-kbd-head"><span>屏幕键盘</span><span class="lk-kbd-buffer">无密码账户，直接选择登录</span></div>
+          ${keyboardRows}
+        </div>
         <div class="lk-net" hidden></div>
         <div class="lk-corner bl">
-          <button class="lk-cbtn" data-act="net" data-tip="网络">${Icon.glyph('wifi')}<span class="lk-netname">${LK.net}</span></button>
-          <button class="lk-cbtn" data-act="ime" data-tip="输入法">中</button>
+          <button class="lk-cbtn" data-act="net" data-tip="网络" aria-label="网络">${Icon.glyph('wifi')}<span class="lk-netname">${esc(account.wifiNetwork || '网络')}</span></button>
+          <button class="lk-cbtn" data-act="ime" data-tip="输入法" aria-label="输入法">${trayState.ime}</button>
         </div>
         <div class="lk-corner br">
           <button class="lk-cbtn" data-act="ease" data-tip="轻松使用">${Icon.glyph('accessibility')}</button>
@@ -409,19 +921,39 @@
       if (LK.state === 'sleep') { lkSet('lock'); return; }
       if (LK.state === 'off') { LK.pending = 'boot'; lkSet('boot'); return; }
       if (LK.state !== 'signin') return;
+      // 忽略来自已隐藏锁屏层的迟到/补发事件，避免一次触摸穿过两个状态。
+      if (!e.target.closest('.lk-signin')) return;
       /* 点击用户区域或空白处直接登录；网络、电源和辅助功能按钮保持原行为 */
       if (!e.target.closest('.lk-corner, .lk-net, .lk-kbd, .lk-opts, [data-act]')) { lkSignIn(); return; }
+      const netAction = e.target.closest('[data-net-action]');
+      if (netAction) {
+        if (netAction.dataset.netAction === 'wifi') {
+          const s = readSettings();
+          patchSettings({ wifiOn: s.wifiOn === false, airplane: false }, 'wifiOn');
+          lkRenderNet();
+        } else {
+          L.querySelector('.lk-net').hidden = true;
+          lkSet('desktop');
+          openSettings('wifi');
+        }
+        return;
+      }
       const net = e.target.closest('[data-net]');
       if (net) {
-        LK.net = net.dataset.net;
-        L.querySelector('.lk-netname').textContent = LK.net;
+        patchSettings({ wifiNetwork: net.dataset.net, wifiOn: true, airplane: false }, 'wifiNetwork');
+        L.querySelector('.lk-netname').textContent = net.dataset.net;
         L.querySelector('.lk-net').hidden = true;
+        toast('WLAN', `已连接到“${net.dataset.net}”（模拟网络状态）。`);
         return;
       }
       const b = e.target.closest('[data-act]');
       if (b) { lkAct(b.dataset.act, b); return; }
       const k = e.target.closest('[data-k]');
-      if (k) lkKey(k.dataset.k);
+      if (k) {
+        if (k.dataset.k === '中/英') setIme(trayState.ime === '中' ? '英' : '中', false);
+        else if (k.dataset.k === '空格') lkKey(' ');
+        else lkKey(k.dataset.k);
+      }
     });
     L.addEventListener('keydown', e => { if (e.key === 'Enter' && LK.state === 'signin' && !e.target.closest('.lk-corner')) lkSignIn(); });
     L.addEventListener('focusin', e => {
@@ -448,6 +980,7 @@
   }
 
   /* ---------------- 底部任务栏 ---------------- */
+  function saveDockPins() { saveShell({ dockPinned: DOCK_PINNED }); }
   function renderDock() {
     const host = $('#dock-items');
     const wins = WM.list();
@@ -457,8 +990,9 @@
     const apps = order.map(id => {
       const a = APP[id] || { icon: 'folder', name: id };
       const list = wins.filter(w => w.appId === id);
-      const isActive = active && active.appId === id;
-      return `<button class="dk-btn ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
+      const currentList = list.filter(w => deskOf(w) === activeDesk);
+      const isActive = active && active.appId === id && deskOf(active) === activeDesk;
+      return `<button class="dk-btn ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}${list.length > currentList.length ? '（其他桌面）' : ''}" aria-label="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
     }).join('');
     host.innerHTML = `<button class="dk-btn dk-start" data-act="start" data-tip="开始">${Icon.app('windows-color')}</button><button class="dk-btn dk-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button><button class="dk-btn dk-taskview" data-act="taskview" data-tip="任务视图">${Icon.glyph('taskview')}</button><span class="dk-sep"></span>${apps}`;
     if ($('#start').classList.contains('open')) host.querySelector('[data-act="start"]').classList.add('open');
@@ -469,13 +1003,20 @@
       const appBtn = e.target.closest('[data-app]');
       if (appBtn) {
         const id = appBtn.dataset.app;
+        const own = WM.list().filter(w => w.appId === id && deskOf(w) === activeDesk);
+        if (!own.length) {
+          const other = WM.list().find(w => w.appId === id);
+          if (other) { revealWindowDesktop(other); WM.focus(other); }
+          else openApp(id);
+          return;
+        }
         if (!WM.toggleByApp(id)) openApp(id);
         return;
       }
       const act = e.target.closest('[data-act]');
       if (!act) return;
       if (act.dataset.act === 'start') toggle('start');
-      else if (act.dataset.act === 'taskview') WM.taskView();
+      else if (act.dataset.act === 'taskview') toggleTaskView();
       else if (act.dataset.act === 'search') {
         toggle('start');
         setTimeout(() => { const i = $('#start .st-search input'); if (i) { i.focus(); i.select(); } }, 80);
@@ -487,11 +1028,15 @@
       const id = b.dataset.app, a = APP[id] || { name: id };
       const list = WM.list().filter(w => w.appId === id);
       const pinned = DOCK_PINNED.includes(id);
+      const otherDesks = desks.length > 1 && list.length ? [{ sep: true }, ...desks.filter(d => d.id !== activeDesk).map(d => ({
+        icon: 'taskview', label: `移到“${d.name}”`, act: () => list.forEach(w => { winDesk.set(w.id, d.id); w.el.classList.add('min'); w.minimized = true; })
+      }))] : [];
       contextMenu(e.clientX, e.clientY, [
         { icon: 'folder', label: a.name, act: () => openApp(id) },
         { sep: true },
-        { icon: 'pin', label: pinned ? '从任务栏取消固定' : '固定到任务栏', act: () => { const i = DOCK_PINNED.indexOf(id); if (i >= 0) DOCK_PINNED.splice(i, 1); else DOCK_PINNED.push(id); renderDock(); } },
-        { icon: 'close', label: '关闭窗口', dis: !list.length, act: () => list.forEach(w => WM.close(w)) }
+        { icon: 'pin', label: pinned ? '从任务栏取消固定' : '固定到任务栏', act: () => { const i = DOCK_PINNED.indexOf(id); if (i >= 0) DOCK_PINNED.splice(i, 1); else DOCK_PINNED.push(id); saveDockPins(); renderDock(); toast('任务栏', pinned ? `已取消固定${a.name}。` : `已固定${a.name}。`); } },
+        ...otherDesks,
+        { icon: 'close', label: '关闭所有窗口', dis: !list.length, act: () => list.forEach(w => WM.close(w)) }
       ]);
     });
     $('#dock').addEventListener('contextmenu', e => {
@@ -511,8 +1056,11 @@
     const s = $('#start');
     s.dataset.view = v;
     s.querySelectorAll('.st-view').forEach(x => x.hidden = x.dataset.view !== v);
-    const inp = s.querySelector('.st-search input');
-    if (v !== 'home' && inp) inp.value = '';
+  }
+  function clearStartSearch() {
+    const s = $('#start');
+    s.querySelectorAll('.st-search input').forEach(i => { i.value = ''; });
+    setStartView('home');
   }
 
   function initStart() {
@@ -522,12 +1070,12 @@
         <div class="st-search">${Icon.glyph('search')}<input placeholder="搜索应用、文件和设置"></div>
         <div class="st-home-body">
           <div class="st-head"><h3>已固定</h3><button class="st-link" data-all="1">所有应用${Icon.glyph('chevron-right')}</button></div>
-          <div class="st-grid">${['explorer', 'edge', 'store', 'settings', 'notepad', 'calculator', 'terminal', 'photos', 'music', 'video', 'map', 'code', 'xbox', 'solitaire', 'minecraft', 'forza', 'weather', 'todo'].map(id => APP[id]).filter(Boolean).map(a => `<div class="st-pin" data-open="${a.id}">${Icon.app(a.icon)}<span>${esc(a.name)}</span></div>`).join('')}</div>
+          <div class="st-grid"></div>
           <div class="st-head"><h3>推荐的项目</h3><button class="st-link" data-more="1">更多${Icon.glyph('chevron-right')}</button></div>
-          <div class="st-rec">${RECOMMENDED.map((r, i) => `<div class="st-rec-item" data-rec="${i}">${Icon.app(r.icon)}<div class="tx"><div class="t">${esc(r.name)}</div><div class="s">${r.sub}</div></div></div>`).join('')}</div>
+          <div class="st-rec"></div>
         </div>
         <div class="st-footer">
-          <div class="st-user" data-user="1" data-tip="帐户设置"><div class="avatar">J</div><span>${USER}</span></div>
+          <div class="st-user" data-user="1" data-tip="帐户设置" role="button" tabindex="0"><div class="avatar">J</div><span>${USER}</span></div>
           <button class="st-power" data-power="1" data-tip="电源">${Icon.glyph('power')}</button>
         </div>
       </div>
@@ -542,26 +1090,77 @@
       </div>`;
 
     const inputs = s.querySelectorAll('.st-search input');
+    let searchSeq = 0;
     inputs.forEach(inp => inp.addEventListener('input', () => {
       const q = inp.value.trim();
       inputs.forEach(o => { if (o !== inp) o.value = inp.value; });
-      if (!q) { setStartView('home'); return; }
+      if (!q) { searchSeq++; clearStartSearch(); return; }
       setStartView('results');
-      const lq = q.toLowerCase();
-      const hits = APPS.filter(a => a.name.toLowerCase().includes(lq));
-      const files = FSUtil.allFiles().filter(x => x.name.toLowerCase().includes(lq)).slice(0, 6);
-      const res = s.querySelector('.st-results');
-      res.innerHTML = `<div class="st-all-letter">最佳匹配</div>` + (hits.length
-        ? hits.map(a => `<div class="st-all-item" data-open="${a.id}">${Icon.app(a.icon)}<div><div>${esc(a.name)}</div><div class="sub">应用</div></div></div>`).join('')
-        : '') +
-        (files.length ? `<div class="st-all-letter">文件</div>` + files.map(x => `<div class="st-all-item" data-file="${esc(x.name)}" data-path="${esc(x.path.join('|'))}">${Icon.app(x.node.kind === 'img' ? 'img' : x.node.kind === 'txt' ? 'txt' : x.node.kind === 'zip' ? 'zip' : 'doc')}<div><div>${esc(x.name)}</div><div class="sub">${esc(x.path.slice(0, -1).join('\\'))}</div></div></div>`).join('') : '') +
-        (!hits.length && !files.length ? '<div class="st-empty">未找到匹配的应用或文件。</div>' : '');
+      renderSearch(q, ++searchSeq);
     }));
     inputs.forEach(inp => inp.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { const first = s.querySelector('.st-view:not([hidden]) [data-open], .st-view:not([hidden]) [data-file]'); if (first) first.click(); }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const first = s.querySelector('.st-view[data-view="results"] [data-result]');
+        if (first) first.click();
+        else toast('搜索', '没有可打开的最佳匹配。');
+      } else if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (inp.value) { inputs.forEach(o => { o.value = ''; }); clearStartSearch(); }
+        else toggle('start');
+      } else if (e.key === 'ArrowDown') {
+        const first = s.querySelector('.st-view[data-view="results"] [data-result]');
+        if (first) { e.preventDefault(); first.focus(); }
+      }
     }));
 
+    function savePins() { saveShell({ startPinned: START_PINNED }); }
+    function renderPins() {
+      const grid = s.querySelector('.st-grid');
+      grid.innerHTML = START_PINNED.length ? START_PINNED.map(id => APP[id]).filter(Boolean).map(a =>
+        `<div class="st-pin" data-open="${a.id}" data-tip="${esc(a.name)}" role="button" tabindex="0">${Icon.app(a.icon)}<span>${esc(a.name)}</span></div>`).join('')
+        : '<div class="st-empty" style="grid-column:1/-1">尚未固定应用。可在“所有应用”中右键固定。</div>';
+    }
+    function renderRecommended() {
+      const rec = s.querySelector('.st-rec');
+      const visible = RECOMMENDED.map((r, i) => ({ r, i })).filter(x => !START_REC_HIDDEN.has(String(x.i))).slice(0, 6);
+      rec.innerHTML = visible.length ? visible.map(({ r, i }) => `<div class="st-rec-item" data-rec="${i}" role="button" tabindex="0">${Icon.app(r.icon)}<div class="tx"><div class="t">${esc(r.name)}</div><div class="s">${esc(r.sub)}</div></div></div>`).join('')
+        : '<div class="st-empty">没有推荐项目。右键推荐项可重新显示。</div>';
+    }
+    function pinMenu(id, x, y) {
+      const a = APP[id];
+      if (!a) return;
+      const pinned = START_PINNED.includes(id), docked = DOCK_PINNED.includes(id);
+      contextMenu(x, y, [
+        { icon: 'folder', label: '打开', act: () => { closeAll(); openApp(id); } },
+        { sep: true },
+        { icon: 'pin', label: pinned ? '从“开始”取消固定' : '固定到“开始”', act: () => {
+          const i = START_PINNED.indexOf(id);
+          if (i >= 0) START_PINNED.splice(i, 1); else START_PINNED.push(id);
+          savePins(); renderPins(); toast('开始', pinned ? `已取消固定${a.name}。` : `已固定${a.name}。`);
+        } },
+        { icon: 'apps', label: docked ? '从任务栏取消固定' : '固定到任务栏', act: () => {
+          const i = DOCK_PINNED.indexOf(id);
+          if (i >= 0) DOCK_PINNED.splice(i, 1); else DOCK_PINNED.push(id);
+          saveDockPins(); renderDock();
+        } },
+        { icon: 'settings', label: '应用设置', dis: id !== 'settings', act: () => openSettings('apps') }
+      ]);
+    }
+    function recMenu(i, x, y) {
+      const r = RECOMMENDED[i];
+      if (!r) return;
+      contextMenu(x, y, [
+        { icon: 'folder', label: '打开', act: () => { closeAll(); r.open(); } },
+        { icon: 'search', label: '在文件资源管理器中显示', act: () => { closeAll(); openApp('explorer', { path: r.path }); } },
+        { sep: true },
+        { icon: 'close', label: '从推荐中删除', act: () => { START_REC_HIDDEN.add(String(i)); saveShell({ recommendedDismissed: [...START_REC_HIDDEN] }); renderRecommended(); } }
+      ]);
+    }
+
     s.addEventListener('click', e => {
+      const setting = e.target.closest('[data-setting]');
+      if (setting) { openSettings(setting.dataset.setting); return; }
       const pin = e.target.closest('[data-open]');
       if (pin) { closeAll(); openApp(pin.dataset.open); return; }
       const file = e.target.closest('[data-file]');
@@ -569,12 +1168,21 @@
       const rec = e.target.closest('[data-rec]');
       if (rec) { closeAll(); RECOMMENDED[+rec.dataset.rec].open(); return; }
       if (e.target.closest('[data-all]')) { fillAll(); setStartView('all'); return; }
-      if (e.target.closest('[data-back]')) { setStartView('home'); return; }
+      if (e.target.closest('[data-back]')) { clearStartSearch(); return; }
       if (e.target.closest('[data-more]')) { fillAll(); setStartView('all'); return; }
-      if (e.target.closest('[data-user]')) { closeAll(); WM.openApp('settings', { page: 'accounts' }); return; }
+      if (e.target.closest('[data-user]')) {
+        const r = e.target.closest('[data-user]').getBoundingClientRect();
+        contextMenu(r.left + 8, r.top - 132, [
+          { icon: 'user', label: readSettings().accountName || USER, dis: true },
+          { icon: 'settings', label: '帐户设置', act: () => openSettings('yourInfo') },
+          { icon: 'lock', label: '锁定', act: lock },
+          { icon: 'signout', label: '注销（返回锁屏）', act: lock }
+        ]);
+        return;
+      }
       if (e.target.closest('[data-power]')) {
         const r = e.target.closest('[data-power]').getBoundingClientRect();
-        contextMenu(r.left - 120, r.top - 140, [
+        contextMenu(r.left - 120, r.top - 166, [
           { icon: 'lock', label: '锁定', act: lock },
           { icon: 'sleep', label: '睡眠', act: sleep },
           { icon: 'power', label: '关机', act: shutdown },
@@ -582,15 +1190,79 @@
         ]);
       }
     });
+    s.addEventListener('keydown', e => {
+      const item = e.target.closest('[role="button"][data-open], [role="button"][data-rec], [data-user]');
+      if (item && (e.key === 'Enter' || e.key === ' ') && e.target === item) { e.preventDefault(); item.click(); }
+    });
+    s.addEventListener('contextmenu', e => {
+      const app = e.target.closest('[data-open]');
+      if (app) { e.preventDefault(); e.stopPropagation(); pinMenu(app.dataset.open, e.clientX, e.clientY); return; }
+      const rec = e.target.closest('[data-rec]');
+      if (rec) { e.preventDefault(); e.stopPropagation(); recMenu(+rec.dataset.rec, e.clientX, e.clientY); }
+    });
+
+    function renderSearch(q, seq) {
+      setTimeout(() => {
+        if (seq !== searchSeq || !s.classList.contains('open')) return;
+        const lq = q.toLocaleLowerCase('zh-CN');
+        const words = lq.split(/\s+/).filter(Boolean);
+        const match = text => words.every(word => String(text || '').toLocaleLowerCase('zh-CN').includes(word));
+        const hits = APPS.filter(a => match(`${a.name} ${a.id}`)).map(a => Object.assign(a, {
+          rank: a.name.toLocaleLowerCase('zh-CN') === lq ? 0 : a.name.toLocaleLowerCase('zh-CN').startsWith(lq) ? 1 : 2
+        })).sort((a, b) => a.rank - b.rank).slice(0, 8);
+        const settings = SETTINGS_INDEX.filter(x => match(`${x.title} ${x.keywords}`)).map(x => Object.assign({}, x, {
+          rank: x.title === q || x.page.toLocaleLowerCase() === lq ? 0 : x.title.includes(q) ? 1 : 2
+        })).sort((a, b) => a.rank - b.rank).slice(0, 8);
+        const files = FSUtil.allFiles().filter(x => match(`${x.name} ${x.path.join(' ')}`)).slice(0, 6);
+        const bestApp = hits[0], bestSetting = settings[0], bestFile = files[0];
+        let best = null;
+        if (bestSetting && /设置|显示|声音|通知|电源|蓝牙|网络|wifi|个性化|账户|帐户|时间|语言|游戏|辅助|隐私|更新|任务栏|背景|颜色|字体|存储|关于|代理|热点|vpn|ip/i.test(q)) best = { type: 'setting', value: bestSetting };
+        else if (bestApp) best = { type: 'app', value: bestApp };
+        else if (bestSetting) best = { type: 'setting', value: bestSetting };
+        else if (bestFile) best = { type: 'file', value: bestFile };
+        const parts = [];
+        if (best) {
+          const b = best.value;
+          const icon = best.type === 'app' ? b.icon : best.type === 'setting' ? 'settings' : 'doc';
+          const name = best.type === 'file' ? b.name : b.title || b.name;
+          const sub = best.type === 'app' ? '应用' : best.type === 'setting' ? `设置 · ${b.title}` : b.path.slice(0, -1).join('\\');
+          const attr = best.type === 'app' ? `data-open="${b.id}"` : best.type === 'setting' ? `data-setting="${b.page}"` : `data-file="${esc(b.name)}" data-path="${esc(b.path.join('|'))}"`;
+          parts.push(`<div class="st-all-letter">最佳匹配</div><div class="st-all-item st-best" data-result ${attr} tabindex="0">${best.type === 'app' ? Icon.app(icon) : Icon.glyph(icon)}<div><div>${esc(name)}</div><div class="sub">${esc(sub)}</div></div><span class="st-result-tag">打开</span></div>`);
+        }
+        if (hits.length) parts.push(`<div class="st-all-letter">应用</div>` + hits.map(a => `<div class="st-all-item" data-result data-open="${a.id}" tabindex="0">${Icon.app(a.icon)}<div><div>${esc(a.name)}</div><div class="sub">应用${START_PINNED.includes(a.id) ? ' · 已固定' : ''}</div></div></div>`).join(''));
+        if (settings.length) parts.push(`<div class="st-all-letter">设置</div>` + settings.map(x => `<div class="st-all-item" data-result data-setting="${x.page}" tabindex="0">${Icon.glyph('settings')}<div><div>${esc(x.title)}</div><div class="sub">设置 · ${esc(SETTINGS_PARENT[x.page] || x.page)}</div></div></div>`).join(''));
+        if (files.length) parts.push(`<div class="st-all-letter">文件</div>` + files.map(x => `<div class="st-all-item" data-result data-file="${esc(x.name)}" data-path="${esc(x.path.join('|'))}" tabindex="0">${Icon.app(x.node.kind === 'img' ? 'img' : x.node.kind === 'txt' ? 'txt' : x.node.kind === 'zip' ? 'zip' : 'doc')}<div><div>${esc(x.name)}</div><div class="sub">${esc(x.path.slice(0, -1).join('\\'))}</div></div></div>`).join(''));
+        if (!parts.length) parts.push(`<div class="st-empty">未找到与“${esc(q)}”匹配的应用、文件或设置。<br><span class="sub">可尝试“蓝牙”“亮度”“任务栏”“账户”等关键词。</span></div>`);
+        s.querySelector('.st-results').innerHTML = parts.join('');
+      }, 90);
+    }
 
     function fillAll() {
       const sorted = [...APPS].sort((a, b) => (a.key || a.name[0]).localeCompare(b.key || b.name[0]) || a.name.localeCompare(b.name, 'zh-CN'));
       const groups = {};
       sorted.forEach(a => { const L = a.key || a.name[0].toUpperCase(); (groups[L] = groups[L] || []).push(a); });
       s.querySelector('.st-all-list').innerHTML = Object.keys(groups).map(L =>
-        `<div class="st-all-letter">${L}</div>` + groups[L].map(a => `<div class="st-all-item" data-open="${a.id}">${Icon.app(a.icon)}<span>${esc(a.name)}</span></div>`).join('')
+        `<div class="st-all-letter">${L}</div>` + groups[L].map(a => `<div class="st-all-item" data-open="${a.id}" data-context-app="${a.id}" tabindex="0">${Icon.app(a.icon)}<span>${esc(a.name)}</span>${START_PINNED.includes(a.id) ? `<span class="st-pin-mark" data-tip="已固定到开始">${Icon.glyph('pin')}</span>` : ''}</div>`).join('')
       ).join('');
+      s.querySelectorAll('.st-all-item[data-open]').forEach(row => row.addEventListener('contextmenu', e => {
+        e.preventDefault(); e.stopPropagation(); pinMenu(row.dataset.open, e.clientX, e.clientY);
+      }));
     }
+
+    renderPins();
+    renderRecommended();
+    syncAccountShell();
+    fillAll();
+    document.addEventListener('shell-refresh-start', renderRecommended);
+  }
+
+  function syncAccountShell() {
+    const s = readSettings(), name = s.accountName || USER, initial = name.trim()[0] || 'J';
+    document.querySelectorAll('.st-user > span, .lk-name').forEach(n => { n.textContent = name; });
+    document.querySelectorAll('.st-user .avatar, .lk-user .avatar').forEach(a => {
+      a.textContent = initial;
+      a.style.background = s.avatarColor || '#0078d4';
+    });
   }
 
   /* ---------------- 快捷设置 ---------------- */
@@ -604,153 +1276,420 @@
     };
   }
 
+  const QUICK_TILES = [
+    { id: 'wifi', label: 'WLAN', icon: 'wifi', key: 'wifiOn', fallback: true, page: 'wifi' },
+    { id: 'bt', label: '蓝牙', icon: 'bluetooth', key: 'btOn', fallback: false, page: 'bluetooth' },
+    { id: 'air', label: '飞行模式', icon: 'airplane', key: 'airplane', fallback: false },
+    { id: 'eco', label: '节电模式', icon: 'leaf', key: 'eco', fallback: false },
+    { id: 'night', label: '夜间模式', icon: 'moon', key: 'night', fallback: false },
+    { id: 'acc', label: '讲述人', icon: 'accessibility', key: 'narrator', fallback: false, page: 'accessibility' }
+  ];
+  const hiddenQuick = new Set(stateArray(shellState.hiddenQuick, []));
+  function saveQuickTiles() { saveShell({ hiddenQuick: [...hiddenQuick] }); }
+  function quickSyncRange(r) {
+    if (!r) return;
+    const min = +r.min || 0, max = +r.max || 100;
+    r.style.setProperty('--p', ((+r.value - min) / (max - min) * 100) + '%');
+  }
+  function syncShellSettings() {
+    const s = readSettings();
+    const q = $('#quick');
+    if (q) {
+      QUICK_TILES.forEach(t => {
+        const b = q.querySelector(`[data-t="${t.id}"]`);
+        if (!b) return;
+        const on = s[t.key] === undefined ? t.fallback : !!s[t.key];
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+        b.hidden = hiddenQuick.has(t.id);
+      });
+      const bright = q.querySelector('[data-s="b"]'), vol = q.querySelector('[data-s="v"]');
+      if (bright) { bright.value = s.brightness ?? 100; quickSyncRange(bright); }
+      if (vol) { vol.value = s.mute ? 0 : (s.volume ?? 62); quickSyncRange(vol); }
+      const volIcon = q.querySelector('.qs-slider.volume svg');
+      if (volIcon) volIcon.outerHTML = Icon.glyph(s.mute || !s.volume ? 'volume-mute' : 'volume');
+    }
+    if (window.ShellFx) {
+      ShellFx.brightness(s.brightness ?? 100);
+      ShellFx.night(!!s.night);
+    }
+    document.body.classList.toggle('dock-auto', !!s.dockAuto);
+    document.body.classList.toggle('no-tv', s.tvBtn === false);
+    document.body.classList.toggle('no-transparency', s.transparency === false);
+    document.body.classList.toggle('high-contrast-demo', !!s.contrast);
+    document.body.classList.toggle('reduce-motion', s.animations === false);
+    document.documentElement.style.setProperty('--app-text-scale', (s.textSize || 100) / 100);
+    document.documentElement.style.setProperty('--app-display-scale', parseFloat(s.scale || '100%') / 100);
+    if (s.uiFont) document.documentElement.style.setProperty('--font', `${s.uiFont}, "Microsoft YaHei UI", system-ui, sans-serif`);
+    syncAccountShell();
+    renderTrayStatus();
+    tickClock();
+    if (lockShown() && LK.state === 'signin') {
+      LK.narr = !!s.narrator;
+      lkSyncEase();
+    }
+    if (typeof renderNotifications === 'function') renderNotifications();
+    if (typeof renderCalendar === 'function') renderCalendar();
+  }
+
+  let settingsBridgeTimer = null;
+  function bridgeSettingsToApps(detail) {
+    const patch = detail && detail.patch;
+    if (!patch || detail.source === 'app') { syncShellSettings(); return; }
+    const settingsWins = WM.list().filter(w => w.appId === 'settings' && !w.closing);
+    settingsWins.forEach(w => {
+      Object.entries(patch).forEach(([key, value]) => {
+        const applyControl = () => {
+          if (!WM.get(w.id)) return;
+          const root = w.el;
+          const sw = root.querySelector(`[data-sw="${CSS.escape(key)}"]`);
+          if (sw && String(sw.getAttribute('aria-checked')) !== String(!!value)) { sw.click(); return; }
+          const range = root.querySelector(`[data-rng="${CSS.escape(key)}"]`);
+          if (range && +range.value !== +value) {
+            range.value = value;
+            range.dispatchEvent(new Event('input', { bubbles: true }));
+            return;
+          }
+          const select = root.querySelector(`[data-sel="${CSS.escape(key)}"]`);
+          if (select && select.value !== String(value)) {
+            select.value = String(value);
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            return;
+          }
+          const text = root.querySelector(`[data-text="${CSS.escape(key)}"]`);
+          if (text && document.activeElement !== text && text.value !== String(value ?? '')) {
+            text.value = value ?? '';
+            text.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        };
+        applyControl();
+        clearTimeout(settingsBridgeTimer);
+        settingsBridgeTimer = setTimeout(applyControl, 80);
+      });
+    });
+    syncShellSettings();
+  }
+
   function initQuick() {
     const q = $('#quick');
-    const T = [
-      { id: 'wifi', label: 'WLAN', icon: 'wifi', on: true, chev: 'network' },
-      { id: 'bt', label: '蓝牙', icon: 'bluetooth', on: false, chev: 'bluetooth' },
-      { id: 'air', label: '飞行模式', icon: 'airplane', on: false },
-      { id: 'eco', label: '节电模式', icon: 'leaf', on: false },
-      { id: 'night', label: '夜间模式', icon: 'moon', on: false },
-      { id: 'acc', label: '辅助功能', icon: 'accessibility', on: false, chev: 'accessibility' }
-    ];
     q.innerHTML = `
-      <div class="qs-grid">${T.map(t => `<button class="qs-tile ${t.on ? 'on' : ''}" data-t="${t.id}" ${t.chev ? `data-page="${t.chev}"` : ''}>${Icon.glyph(t.icon)}<span>${t.label}</span>${t.chev ? Icon.glyph('chevron-right').replace('<svg', '<svg class="chev"') : ''}</button>`).join('')}</div>
-      <div class="qs-slider">${Icon.glyph('sun')}<input type="range" class="w11" min="0" max="100" value="100" data-s="b"></div>
-      <div class="qs-slider">${Icon.glyph('volume')}<input type="range" class="w11" min="0" max="100" value="62" data-s="v"></div>
+      <div class="qs-grid">${QUICK_TILES.map(t => `<button class="qs-tile" data-t="${t.id}" data-key="${t.key}" aria-pressed="false">${Icon.glyph(t.icon)}<span>${t.label}</span>${t.page ? Icon.glyph('chevron-right').replace('<svg', '<svg class="chev"') : ''}</button>`).join('')}</div>
+      <div class="qs-slider brightness">${Icon.glyph('sun')}<input type="range" class="w11" min="20" max="100" value="100" data-s="b" aria-label="亮度"></div>
+      <div class="qs-slider volume">${Icon.glyph('volume')}<input type="range" class="w11" min="0" max="100" value="62" data-s="v" aria-label="音量"></div>
       <div class="qs-foot">
-        <div class="qs-batt">${Icon.glyph('battery')}<span>92%</span></div>
+        <button class="qs-batt" data-battery="1" data-tip="电源和电池设置">${Icon.glyph('battery')}<span>92%</span></button>
         <span class="sp"></span>
-        <button class="qs-icon-btn" data-tip="编辑快捷设置" data-edit="1">${Icon.glyph('pencil')}</button>
-        <button class="qs-icon-btn" data-tip="所有设置" data-settings="1">${Icon.glyph('settings')}</button>
+        <button class="qs-icon-btn" data-tip="编辑快捷设置" aria-label="编辑快捷设置" data-edit="1">${Icon.glyph('pencil')}</button>
+        <button class="qs-icon-btn" data-tip="所有设置" aria-label="所有设置" data-settings="1">${Icon.glyph('settings')}</button>
       </div>`;
-    const sync = r => r.style.setProperty('--p', r.value + '%');
     q.querySelectorAll('input[type=range]').forEach(r => {
-      sync(r);
       r.addEventListener('input', () => {
-        sync(r);
-        if (r.dataset.s === 'b') ShellFx.brightness(+r.value);
-        else { const v = +r.value; q.querySelector('.qs-slider:nth-child(3) svg').outerHTML = Icon.glyph(v === 0 ? 'volume-mute' : 'volume'); }
+        quickSyncRange(r);
+        const value = +r.value;
+        if (r.dataset.s === 'b') {
+          ShellFx.brightness(value);
+          patchSettings({ brightness: value }, 'brightness');
+        } else {
+          const icon = q.querySelector('.qs-slider.volume svg');
+          if (icon) icon.outerHTML = Icon.glyph(value === 0 ? 'volume-mute' : 'volume');
+          patchSettings(Object.assign({ volume: value }, value > 0 ? { mute: false } : {}), 'volume');
+        }
+      });
+      r.addEventListener('change', () => {
+        if (r.dataset.s === 'v' && +r.value > 0 && readSettings().testSound !== false) toast('音量', `主音量已设为 ${r.value}%。`);
       });
     });
     q.addEventListener('click', e => {
       const t = e.target.closest('.qs-tile');
       if (t) {
-        if (e.target.closest('.chev') && t.dataset.page) { closeAll(); WM.openApp('settings', { page: t.dataset.page }); return; }
-        t.classList.toggle('on');
-        if (t.dataset.t === 'night') ShellFx.night(t.classList.contains('on'));
+        if (e.target.closest('.chev') && t.dataset.page) { openSettings(t.dataset.page); return; }
+        const def = QUICK_TILES.find(x => x.id === t.dataset.t);
+        const next = !t.classList.contains('on');
+        const patch = { [def.key]: next };
+        if (def.key === 'wifiOn' && next) patch.airplane = false;
+        if (def.key === 'airplane' && next) { patch.wifiOn = false; patch.btOn = false; }
+        if (def.key === 'airplane' && !next && readSettings().wifiNetwork) patch.wifiOn = true;
+        t.classList.toggle('on', next);
+        patchSettings(patch, def.key);
         return;
       }
-      if (e.target.closest('[data-settings]')) { closeAll(); openApp('settings'); return; }
+      if (e.target.closest('[data-battery]')) { openSettings('power'); return; }
+      if (e.target.closest('[data-settings]')) { openSettings('system'); return; }
       if (e.target.closest('[data-edit]')) {
         const r = e.target.closest('[data-edit]').getBoundingClientRect();
-        contextMenu(r.left - 150, r.top - 110, [
-          { icon: 'check', label: '全部开启', act: () => q.querySelectorAll('.qs-tile').forEach(b => b.classList.add('on')) },
-          { icon: 'close', label: '全部关闭', act: () => q.querySelectorAll('.qs-tile').forEach(b => { b.classList.remove('on'); if (b.dataset.t === 'night') ShellFx.night(false); }) },
-          { icon: 'refresh', label: '重置为默认', act: () => q.querySelectorAll('.qs-tile').forEach(b => { const d = T.find(x => x.id === b.dataset.t); b.classList.toggle('on', !!d.on); if (b.dataset.t === 'night') ShellFx.night(false); }) }
+        contextMenu(Math.max(8, r.right - 230), Math.max(8, r.top - 290), [
+          ...QUICK_TILES.map(t => ({
+            icon: hiddenQuick.has(t.id) ? 'plus' : 'check',
+            label: `${hiddenQuick.has(t.id) ? '显示' : '隐藏'}${t.label}`,
+            act: () => { if (hiddenQuick.has(t.id)) hiddenQuick.delete(t.id); else hiddenQuick.add(t.id); saveQuickTiles(); syncShellSettings(); }
+          })),
+          { sep: true },
+          { icon: 'refresh', label: '恢复默认磁贴', act: () => { hiddenQuick.clear(); saveQuickTiles(); syncShellSettings(); toast('快捷设置', '已恢复默认显示的磁贴。'); } }
         ]);
       }
     });
+    syncShellSettings();
   }
 
-  /* ---------------- 通知中心 + 日历 ---------------- */
-  const NOTIFS = [
-    { app: 'Microsoft Store', icon: 'store', time: '刚刚', title: '应用更新可用', body: 'Microsoft Store 有 3 个应用可更新。' },
-    { app: 'Windows 安全中心', icon: 'lock', time: '10 分钟前', title: '设备受到保护', body: '未发现威胁，无需执行任何操作。' },
-    { app: '邮件', icon: 'mail', time: '1 小时前', title: '设计评审邀请', body: '请确认本周四下午的评审会议时间。' }
+  const DEFAULT_NOTIFS = [
+    { id: 'n-store', app: 'Microsoft Store', icon: 'store', time: '刚刚', title: '应用更新可用', body: 'Microsoft Store 有 3 个应用可更新。', target: 'store' },
+    { id: 'n-security', app: 'Windows 安全中心', icon: 'lock', time: '10 分钟前', title: '设备受到保护', body: '未发现威胁，无需执行任何操作。', setting: 'security' },
+    { id: 'n-mail', app: '邮件', icon: 'mail', time: '1 小时前', title: '设计评审邀请', body: '请确认本周四下午的评审会议时间。', target: 'mail' }
   ];
+  let NOTIFS = readStore('shellNotifications', null);
+  if (!Array.isArray(NOTIFS)) NOTIFS = clone(DEFAULT_NOTIFS);
   let calMonth = new Date();
+  let calSelected = readStore('calendarSelected', dayKey(new Date()));
+  let calFilter = readStore('shellCalendarFilter', '');
+  let notifListObserver = null;
+  function saveNotifs() { writeStore('shellNotifications', NOTIFS); }
+  function renderNotifications() {
+    const host = $('#notif .nc-shell-list');
+    if (!host) return;
+    host.innerHTML = NOTIFS.map(x => `<div class="nc-card nc-shell-card" data-nid="${esc(x.id)}" tabindex="0" role="button">
+      <button class="nc-close" data-del="${esc(x.id)}" aria-label="删除通知" data-tip="删除通知">${Icon.glyph('close')}</button>
+      <div class="nc-app">${Icon.app(x.icon || 'bell')}<span>${esc(x.app)}</span><span class="time">${esc(x.time || '刚刚')}</span></div>
+      <div class="nc-title">${esc(x.title)}</div><div class="nc-body">${esc(x.body)}</div></div>`).join('');
+    updateNotifEmpty();
+    const dnd = $('#notif [data-dnd]');
+    if (dnd) {
+      const on = readSettings().dnd === true;
+      dnd.classList.toggle('on', on);
+      dnd.setAttribute('aria-pressed', String(on));
+      dnd.dataset.tip = on ? '关闭请勿打扰' : '开启请勿打扰';
+    }
+  }
+  function updateNotifEmpty() {
+    const list = $('#notif .nc-list');
+    const empty = $('#notif .nc-empty');
+    if (!list || !empty) return;
+    const appCards = list.querySelectorAll('.app-nc').length;
+    empty.hidden = NOTIFS.length > 0 || appCards > 0;
+  }
+  function renderCalendar() {
+    const n = $('#notif');
+    if (!n || !n.querySelector('.cal-days')) return;
+    const y = calMonth.getFullYear(), m = calMonth.getMonth(), now = new Date();
+    n.querySelector('.cal-head .m').textContent = `${y}年${m + 1}月`;
+    const first = new Date(y, m, 1).getDay(), dim = new Date(y, m + 1, 0).getDate(), prevDim = new Date(y, m, 0).getDate();
+    const events = readStore('calendarEvents', {}) || {};
+    const wd = ['日', '一', '二', '三', '四', '五', '六'];
+    let html = wd.map(w => `<div class="wd">${w}</div>`).join('');
+    for (let i = first - 1; i >= 0; i--) {
+      const d = new Date(y, m - 1, prevDim - i);
+      html += `<div class="d out" data-date="${dayKey(d)}">${prevDim - i}</div>`;
+    }
+    for (let d = 1; d <= dim; d++) {
+      const date = new Date(y, m, d), key = dayKey(date);
+      const isToday = key === dayKey(now), selected = key === calSelected;
+      const count = (events[key] || []).length;
+      html += `<button class="d ${isToday ? 'today' : ''} ${selected ? 'sel' : ''} ${count ? 'has-events' : ''}" data-d="${d}" data-date="${key}" aria-label="${key}${count ? `，${count} 个日程` : ''}">${d}${count ? '<i></i>' : ''}</button>`;
+    }
+    const rest = (7 - ((first + dim) % 7)) % 7;
+    for (let i = 1; i <= rest; i++) {
+      const date = new Date(y, m + 1, i);
+      html += `<div class="d out" data-date="${dayKey(date)}">${i}</div>`;
+    }
+    n.querySelector('.cal-days').innerHTML = html;
+    const selectedDate = (() => { const [sy, sm, sd] = calSelected.split('-').map(Number); return new Date(sy, sm - 1, sd); })();
+    n.querySelector('.cal-foot .lbl').textContent = `${selectedDate.getMonth() + 1}月${selectedDate.getDate()}日，${['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][selectedDate.getDay()]}`;
+    const eventHost = n.querySelector('.cal-events');
+    if (eventHost) {
+      const list = (events[calSelected] || []).slice().sort((a, b) => String(a.t).localeCompare(String(b.t)));
+      eventHost.innerHTML = `<div class="cal-events-head"><span>${list.length ? '当天日程' : '当天没有日程'}</span><button data-cal-add title="在日历应用中添加">${Icon.glyph('plus')}</button></div>` +
+        list.slice(0, 4).map(e => `<button class="cal-event" data-open-calendar="1"><span>${esc(e.t || '')}</span><b>${esc(e.title)}</b></button>`).join('');
+    }
+  }
   function initNotif() {
     const n = $('#notif');
-    n.innerHTML = `<div class="nc-list"></div>
+    n.innerHTML = `<div class="nc-head"><span>通知</span><div><button class="nc-head-btn" data-dnd data-tip="请勿打扰" aria-label="请勿打扰">${Icon.glyph('moon')}</button><button class="nc-head-btn" data-clear-all data-tip="清除所有通知" aria-label="清除所有通知">${Icon.glyph('trash')}</button></div></div>
+      <div class="nc-list"><div class="nc-shell-list"></div><div class="nc-empty">没有新通知</div></div>
       <div class="cal">
         <div class="cal-head"><span class="m"></span><span class="sp"></span>
-          <button class="cal-nav" data-m="-1" data-tip="上个月">${Icon.glyph('chevron-up')}</button>
-          <button class="cal-nav" data-m="1" data-tip="下个月">${Icon.glyph('chevron-down')}</button>
+          <button class="cal-nav" data-today title="回到今天">今天</button>
+          <button class="cal-nav" data-m="-1" data-tip="上个月" aria-label="上个月">${Icon.glyph('chevron-up')}</button>
+          <button class="cal-nav" data-m="1" data-tip="下个月" aria-label="下个月">${Icon.glyph('chevron-down')}</button>
         </div>
         <div class="cal-days"></div>
+        <div class="cal-events"></div>
         <div class="cal-foot"><span class="lbl"></span><button class="cal-focus">${Icon.glyph('clock')}<span>专注时段</span></button></div>
       </div>`;
     const list = n.querySelector('.nc-list');
-    const renderList = () => {
-      list.innerHTML = NOTIFS.length ? NOTIFS.map((x, i) => `<div class="nc-card"><button class="nc-close" data-del="${i}" data-tip="删除通知">${Icon.glyph('close')}</button>
-        <div class="nc-app">${Icon.app(x.icon)}<span>${x.app}</span><span class="time">${x.time}</span></div>
-        <div class="nc-title">${x.title}</div><div class="nc-body">${x.body}</div></div>`).join('')
-        : '<div class="nc-empty">没有新通知</div>';
-    };
-    const renderCal = () => {
-      const y = calMonth.getFullYear(), m = calMonth.getMonth();
-      const now = new Date();
-      n.querySelector('.cal-head .m').textContent = `${y}年${m + 1}月`;
-      const first = new Date(y, m, 1).getDay();
-      const dim = new Date(y, m + 1, 0).getDate();
-      const prevDim = new Date(y, m, 0).getDate();
-      const wd = ['日', '一', '二', '三', '四', '五', '六'];
-      let html = wd.map(w => `<div class="wd">${w}</div>`).join('');
-      for (let i = first - 1; i >= 0; i--) html += `<div class="d out">${prevDim - i}</div>`;
-      for (let d = 1; d <= dim; d++) {
-        const isToday = d === now.getDate() && m === now.getMonth() && y === now.getFullYear();
-        html += `<div class="d ${isToday ? 'today' : ''}" data-d="${d}">${d}</div>`;
-      }
-      const rest = (7 - ((first + dim) % 7)) % 7;
-      for (let i = 1; i <= rest; i++) html += `<div class="d out">${i}</div>`;
-      n.querySelector('.cal-days').innerHTML = html;
-      n.querySelector('.cal-foot .lbl').textContent = `${now.getMonth() + 1}月${now.getDate()}日，${['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'][now.getDay()]}`;
-    };
+    if (notifListObserver) notifListObserver.disconnect();
+    notifListObserver = new MutationObserver(updateNotifEmpty);
+    notifListObserver.observe(list, { childList: true, subtree: false });
     n.addEventListener('click', e => {
-      const del = e.target.closest('[data-del]');
-      if (del) { NOTIFS.splice(+del.dataset.del, 1); renderList(); return; }
-      const card = e.target.closest('.nc-card');
-      if (card) {
-        const x = NOTIFS[+card.querySelector('[data-del]').dataset.del];
-        closeAll();
-        if (x.app === 'Microsoft Store') openApp('store');
-        else if (x.app === '邮件') openApp('mail');
-        else WM.openApp('settings', { page: 'privacy' });
+      if (e.target.closest('[data-clear-all]')) {
+        clearAllUserNotifications();
         return;
       }
+      if (e.target.closest('[data-dnd]')) {
+        const next = readSettings().dnd !== true;
+        patchSettings({ dnd: next }, 'dnd');
+        toast('通知', next ? '已开启请勿打扰；通知仍会保留在通知中心。' : '已关闭请勿打扰。');
+        return;
+      }
+      const del = e.target.closest('[data-del]');
+      if (del) {
+        e.stopPropagation();
+        NOTIFS = NOTIFS.filter(x => String(x.id) !== del.dataset.del);
+        saveNotifs(); renderNotifications();
+        return;
+      }
+      const card = e.target.closest('.nc-shell-card');
+      if (card) {
+        const x = NOTIFS.find(v => String(v.id) === card.dataset.nid);
+        closeAll();
+        if (!x) return;
+        if (x.setting) openSettings(x.setting);
+        else if (x.target) openApp(x.target);
+        else toast(x.app || '通知', `${x.title}\n${x.body}`);
+        return;
+      }
+      if (e.target.closest('[data-open-calendar]') || e.target.closest('[data-cal-add]')) {
+        writeStore('calendarSelected', calSelected);
+        const [y, m] = calSelected.split('-').map(Number);
+        writeStore('calendarMonth', `${y}-${p2(m)}`);
+        closeAll(); openApp('calendar'); return;
+      }
       const nav = e.target.closest('[data-m]');
-      if (nav) { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + (+nav.dataset.m), 1); renderCal(); return; }
+      if (nav) { calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + (+nav.dataset.m), 1); renderCalendar(); return; }
+      if (e.target.closest('[data-today]')) { calMonth = new Date(); calSelected = dayKey(new Date()); renderCalendar(); return; }
       const d = e.target.closest('.d:not(.out)');
-      if (d) { n.querySelectorAll('.d.sel').forEach(x => x.classList.remove('sel')); d.classList.add('sel'); return; }
-      if (e.target.closest('.cal-focus')) { closeAll(); WM.openApp('clock', { page: 'focus' }); }
+      if (d) {
+        calSelected = d.dataset.date;
+        writeStore('calendarSelected', calSelected);
+        const [y, m] = calSelected.split('-').map(Number);
+        calMonth = new Date(y, m - 1, 1);
+        renderCalendar();
+        return;
+      }
+      if (e.target.closest('.cal-focus')) { closeAll(); openApp('clock', { page: 'focus' }); }
     });
-    renderList(); renderCal();
+    n.addEventListener('keydown', e => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.nc-shell-card')) { e.preventDefault(); e.target.click(); }
+    });
+    renderNotifications();
+    renderCalendar();
+  }
+
+  function clearAllUserNotifications() {
+    NOTIFS = [];
+    saveNotifs();
+    /* 每张应用卡片都有独立删除闭包，逐个点击可同步更新 apps.js 内部数组，
+       比只改 localStorage 更可靠；按从后向前删除避免节点失效。 */
+    const appCards = [...document.querySelectorAll('.nc-list > .app-nc')];
+    for (let i = appCards.length - 1; i >= 0; i--) appCards[i].querySelector('.nc-close')?.click();
+    writeStore('appNotifications', []);
+    renderNotifications();
+    toast('通知', '已清除通知中心的全部通知。');
   }
 
   /* ---------------- 小组件 ---------------- */
+  const NEWS = [
+    { title: '深色界面设计为何更受欢迎', source: '设计观察 · 2 小时前', tone: 'linear-gradient(135deg,#4cc2ff,#7b5cff)', query: '深色界面设计 最佳实践' },
+    { title: 'Windows 11 视觉体系解析', source: '科技 · 5 小时前', tone: 'linear-gradient(135deg,#ff8fc0,#c30052)', query: 'Windows 11 Fluent Design 视觉体系' },
+    { title: '如何让桌面更干净高效', source: '效率 · 昨天', tone: 'linear-gradient(135deg,#5ae0a0,#038387)', query: 'Windows 11 桌面整理 效率技巧' }
+  ];
+  let newsIndex = readStore('shellNewsIndex', 0);
+  function todoTasks() {
+    const tasks = readStore('todoTasks', null);
+    return Array.isArray(tasks) ? tasks : [];
+  }
+  function renderWidgetTodos() {
+    const host = $('#widgets .wg-todos');
+    if (!host) return;
+    const tasks = todoTasks().filter(t => !t.done).slice(0, 4);
+    host.innerHTML = tasks.length ? tasks.map(t => `<label class="wg-todo"><input type="checkbox" data-todo-id="${+t.id}" aria-label="完成：${esc(t.title)}"><span>${esc(t.title)}</span></label>`).join('')
+      : '<div class="wg-empty">所有任务都已完成，或还没有任务。</div>';
+    const done = $('#widgets .wg-done-count');
+    const all = todoTasks();
+    if (done) done.textContent = `${all.filter(t => t.done).length}/${all.length} 已完成`;
+  }
+  function renderNews() {
+    const host = $('#widgets .wg-news');
+    if (!host) return;
+    const rotated = NEWS.map((_, i) => NEWS[(i + newsIndex) % NEWS.length]);
+    host.innerHTML = rotated.map(n => `<button class="wg-news-item" data-news="${esc(n.query)}"><div class="wg-thumb" style="background:${n.tone}">${Icon.glyph('search')}</div><div><div class="t">${esc(n.title)}</div><div class="s">${esc(n.source)}</div></div></button>`).join('');
+  }
   function initWidgets() {
     const w = $('#widgets');
     w.innerHTML = `
-      <div class="wg-card" data-open="weather"><div class="wg-title">天气</div>
+      <div class="wg-card wg-weather-card" data-open-weather="1" role="button" tabindex="0"><div class="wg-title">天气 <span class="wg-demo">演示</span></div>
         <div class="wg-weather">${Icon.app('weather')}<div><div class="wg-temp">22°C</div><div class="wg-sub">晴转多云 · 体感 21°C · 湿度 46%</div></div></div>
+        <div class="wg-foot">点击打开天气应用</div>
       </div>
-      <div class="wg-card"><div class="wg-title">Microsoft To Do</div>
-        <label class="wg-todo"><input type="checkbox" checked>完成 Windows 11 桌面复刻</label>
-        <label class="wg-todo"><input type="checkbox">核对任务栏与开始菜单像素</label>
-        <label class="wg-todo"><input type="checkbox">补充深色主题细节</label>
+      <div class="wg-card"><div class="wg-title">Microsoft To Do <span class="wg-done-count"></span></div>
+        <div class="wg-todos"></div>
+        <div class="wg-add-todo"><input data-new-todo placeholder="添加任务并按 Enter" aria-label="添加小组件任务"><button data-add-todo aria-label="添加任务">${Icon.glyph('plus')}</button></div>
         <button class="btn" data-open="todo" style="margin-top:8px">打开 To Do</button>
       </div>
-      <div class="wg-card"><div class="wg-title">资讯</div>
-        <div class="wg-news">
-          ${[['深色界面设计为何更受欢迎', '设计 · 2 小时前', 'linear-gradient(135deg,#4cc2ff,#7b5cff)'], ['Windows 11 视觉体系解析', '科技 · 5 小时前', 'linear-gradient(135deg,#ff8fc0,#c30052)'], ['如何让桌面更干净高效', '效率 · 昨天', 'linear-gradient(135deg,#5ae0a0,#038387)']].map(n => `<div class="wg-news-item" data-news="${esc(n[0])}"><div class="wg-thumb" style="background:${n[2]}"></div><div><div class="t">${n[0]}</div><div class="s">${n[1]}</div></div></div>`).join('')}
-        </div>
+      <div class="wg-card"><div class="wg-title">资讯 <button class="wg-refresh" data-news-refresh title="更换一组摘要">${Icon.glyph('refresh')}</button></div>
+        <div class="wg-news"></div>
+        <div class="wg-foot">摘要为本地演示；点击可在浏览器中搜索。</div>
       </div>`;
+    renderWidgetTodos();
+    renderNews();
+    const addTodo = () => {
+      const input = w.querySelector('[data-new-todo]');
+      const title = input.value.trim();
+      if (!title) { input.focus(); return; }
+      const tasks = todoTasks();
+      const id = tasks.reduce((m, t) => Math.max(m, +t.id || 0), 0) + 1;
+      tasks.unshift({ id, title, star: false, done: false, due: '今天' });
+      writeStore('todoTasks', tasks);
+      input.value = '';
+      renderWidgetTodos();
+      toast('Microsoft To Do', `已添加“${title}”。`);
+    };
+    w.addEventListener('change', e => {
+      const box = e.target.closest('[data-todo-id]');
+      if (!box) return;
+      const tasks = todoTasks(), task = tasks.find(t => +t.id === +box.dataset.todoId);
+      if (task) { task.done = box.checked; writeStore('todoTasks', tasks); renderWidgetTodos(); }
+    });
     w.addEventListener('click', e => {
+      if (e.target.closest('[data-add-todo]')) { addTodo(); return; }
+      if (e.target.closest('[data-news-refresh]')) {
+        newsIndex = (newsIndex + 1) % NEWS.length;
+        writeStore('shellNewsIndex', newsIndex); renderNews(); return;
+      }
       const news = e.target.closest('[data-news]');
-      if (news) { closeAll(); WM.openApp('edge', { search: news.dataset.news }); return; }
+      if (news) { closeAll(); openApp('edge', { search: news.dataset.news }); return; }
+      if (e.target.closest('[data-open-weather]')) { closeAll(); openApp('weather'); return; }
       const o = e.target.closest('[data-open]');
       if (o) { closeAll(); openApp(o.dataset.open); }
     });
+    w.addEventListener('keydown', e => {
+      if (e.target.matches('[data-new-todo]') && e.key === 'Enter') { e.preventDefault(); addTodo(); }
+      if (e.target.matches('[data-open-weather]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.target.click(); }
+    });
+    document.addEventListener('win-app-notification', () => { if ($('#widgets').classList.contains('open')) renderWidgetTodos(); });
   }
 
   /* ---------------- 桌面图标：系统图标 + 全部应用 + 桌面文件夹内的文件 ---------------- */
-  const desk = { view: 'medium', sort: 'default', sel: new Set(), editing: null, clip: null };
+  const desk = {
+    view: ['large', 'medium', 'small'].includes(shellState.deskView) ? shellState.deskView : 'medium',
+    sort: ['default', 'name', 'type', 'date', 'size'].includes(shellState.deskSort) ? shellState.deskSort : 'default',
+    showIcons: shellState.showDesktopIcons !== false,
+    sel: new Set(), editing: null, clip: null
+  };
   let lastTouchLongPress = 0;
-  const HIDDEN = new Set();      // 已删除的系统 / 应用图标
-  const EXTRA = [];              // 粘贴出来的快捷方式副本
-  const RENAMES = {};            // 系统 / 应用图标的自定义名称
-  let extraSeq = 1;
+  const HIDDEN = new Set(stateArray(shellState.deskHidden, []));      // 已删除的系统 / 应用图标
+  const EXTRA = Array.isArray(shellState.deskExtra) ? shellState.deskExtra.filter(x => x && x.id).map(x => ({
+    id: String(x.id), name: String(x.name || '快捷方式'), icon: x.icon || 'apps', appId: x.appId || '',
+    extra: true, open: () => x.appId ? openApp(x.appId) : toast('快捷方式', '原项目已不可用。')
+  })) : [];
+  const RENAMES = Object.assign({}, shellState.deskRenames || {});            // 系统 / 应用图标的自定义名称
+  let extraSeq = EXTRA.reduce((m, x) => Math.max(m, +String(x.id).replace(/\D/g, '') || 0), 0) + 1;
+  function saveDesktopLayout() {
+    saveShell({
+      deskView: desk.view, deskSort: desk.sort, showDesktopIcons: desk.showIcons,
+      deskHidden: [...HIDDEN], deskRenames: RENAMES,
+      deskExtra: EXTRA.map(x => ({ id: x.id, name: x.name, icon: x.icon, appId: x.appId }))
+    });
+  }
+  saveDesktopLayout();
   const deskFS = () => FSUtil.userDir().children['桌面'];
   const fileIcon = n => n.type === 'folder' ? 'folder' : ({ txt: 'txt', doc: 'doc', xls: 'doc', img: 'img', zip: 'zip', pdf: 'doc', exe: 'doc' }[n.kind] || 'txt');
 
@@ -782,7 +1721,8 @@
     const host = $('#desktop-icons');
     const items = deskSorted();
     host.dataset.view = desk.view;
-    host.innerHTML = items.map(it => `<div class="dicon ${desk.sel.has(it.id) ? 'sel' : ''}" data-id="${esc(it.id)}">${Icon.app(it.icon)}<span>${esc(it.name)}</span></div>`).join('');
+    host.hidden = !desk.showIcons;
+    host.innerHTML = items.map(it => `<div class="dicon ${desk.sel.has(it.id) ? 'sel' : ''}" data-id="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.name)}">${Icon.app(it.icon)}<span>${esc(it.name)}</span></div>`).join('');
     if (!desk.editing) return;
     const row = host.querySelector(`[data-id="${CSS.escape(desk.editing)}"] span`);
     if (!row) { desk.editing = null; return; }
@@ -797,6 +1737,7 @@
       const id = desk.editing;
       desk.editing = null;
       if (ok && v && v !== old) deskRename(id, old, v);
+      saveDesktopLayout();
       renderDesktop();
     };
     inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
@@ -832,6 +1773,8 @@
       FSUtil.trashAdd({ name: it.name, kind: '快捷方式', icon: it.icon, restore: () => HIDDEN.delete(it.id) });
     }
     desk.sel.delete(it.id);
+    if (it.node) FSUtil.fsChanged();
+    saveDesktopLayout();
     renderDesktop();
     toast('回收站', `已删除“${it.name}”`);
   }
@@ -843,7 +1786,9 @@
     while (dir.children[name]) name = `${base} ${i++}`;
     dir.children[name] = kind === 'folder' ? FSUtil.d({}, FSUtil.nowStr()) : FSUtil.f('txt', FSUtil.nowStr(), '0 KB', { text: '' });
     desk.sel = new Set(['file:' + name]);
+    FSUtil.fsChanged();
     renderDesktop();
+    toast('桌面', `已创建“${name}”。`);
   }
 
   function deskPaste() {
@@ -859,7 +1804,7 @@
       desk.sel = new Set(['file:' + name]);
     } else {
       const src = it.extra || it;
-      const copy = { id: 'x' + extraSeq++, name: src.name + ' - 副本', icon: src.icon, open: src.open, extra: true };
+      const copy = { id: 'x' + extraSeq++, name: src.name + ' - 副本', icon: src.icon, appId: src.id && src.id.startsWith('app:') ? src.id.slice(4) : '', open: src.open, extra: true };
       copy.extra = copy;
       EXTRA.push(copy);
       if (c.mode === 'cut') {
@@ -868,6 +1813,8 @@
       }
       desk.sel = new Set([copy.id]);
     }
+    FSUtil.fsChanged();
+    saveDesktopLayout();
     renderDesktop();
   }
 
@@ -889,7 +1836,7 @@
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
       const ic = e.target.closest('.dicon');
       if (!ic || e.target.closest('input, textarea')) return;
-      touchStart = { id: e.pointerId, ic, x: e.clientX, y: e.clientY };
+      touchStart = { id: e.pointerId, ic, target: e.target, x: e.clientX, y: e.clientY };
       suppressClick = false;
     });
     host.addEventListener('pointerup', e => {
@@ -899,6 +1846,7 @@
       const ic = start.ic;
       if (!ic.isConnected || performance.now() - lastTouchLongPress < 700) { lastTouchTap = null; return; }
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 28) { lastTouchTap = null; return; }
+      select([ic.dataset.id]);
       const now = performance.now();
       const last = lastTouchTap;
       const repeated = last && last.id === ic.dataset.id && now - last.time <= 650 && Math.hypot(e.clientX - last.x, e.clientY - last.y) <= 44;
@@ -983,31 +1931,35 @@
       if (e.target.closest('.dicon') || e.target.closest('.win')) return;
       contextMenu(e.clientX, e.clientY, [
         { icon: 'grid', label: '查看', sub: [
-          { label: (desk.view === 'large' ? '✓ ' : '') + '大图标', act: () => { desk.view = 'large'; renderDesktop(); } },
-          { label: (desk.view === 'medium' ? '✓ ' : '') + '中等图标', act: () => { desk.view = 'medium'; renderDesktop(); } },
-          { label: (desk.view === 'small' ? '✓ ' : '') + '小图标', act: () => { desk.view = 'small'; renderDesktop(); } }
+          { label: (desk.view === 'large' ? '✓ ' : '') + '大图标', act: () => { desk.view = 'large'; saveDesktopLayout(); renderDesktop(); } },
+          { label: (desk.view === 'medium' ? '✓ ' : '') + '中等图标', act: () => { desk.view = 'medium'; saveDesktopLayout(); renderDesktop(); } },
+          { label: (desk.view === 'small' ? '✓ ' : '') + '小图标', act: () => { desk.view = 'small'; saveDesktopLayout(); renderDesktop(); } },
+          { sep: true },
+          { label: (desk.showIcons ? '✓ ' : '') + '显示桌面图标', act: () => { desk.showIcons = !desk.showIcons; saveDesktopLayout(); renderDesktop(); } }
         ] },
         { icon: 'sort', label: '排序方式', sub: [
-          { label: chk('default') + '默认', act: () => { desk.sort = 'default'; renderDesktop(); } },
-          { label: chk('name') + '名称', act: () => { desk.sort = 'name'; renderDesktop(); } },
-          { label: chk('type') + '类型', act: () => { desk.sort = 'type'; renderDesktop(); } },
-          { label: chk('date') + '修改日期', act: () => { desk.sort = 'date'; renderDesktop(); } },
-          { label: chk('size') + '大小', act: () => { desk.sort = 'size'; renderDesktop(); } }
+          { label: chk('default') + '默认', act: () => { desk.sort = 'default'; saveDesktopLayout(); renderDesktop(); } },
+          { label: chk('name') + '名称', act: () => { desk.sort = 'name'; saveDesktopLayout(); renderDesktop(); } },
+          { label: chk('type') + '类型', act: () => { desk.sort = 'type'; saveDesktopLayout(); renderDesktop(); } },
+          { label: chk('date') + '修改日期', act: () => { desk.sort = 'date'; saveDesktopLayout(); renderDesktop(); } },
+          { label: chk('size') + '大小', act: () => { desk.sort = 'size'; saveDesktopLayout(); renderDesktop(); } }
         ] },
         { icon: 'refresh', label: '刷新', act: refresh },
         { sep: true },
         { icon: 'paste', label: '粘贴', dis: !desk.clip, act: deskPaste },
-        { icon: 'terminal', label: '在终端中打开', act: () => openApp('terminal') },
+        { icon: 'terminal', label: '在终端中打开', act: () => openApp('terminal', { cwd: DESKTOP_PATH }) },
+        { icon: 'plus', label: '新建', sub: [
+          { icon: 'folder', label: '文件夹', act: () => deskNew('folder') },
+          { icon: 'txt', label: '文本文档', act: () => deskNew('txt') }
+        ] },
         { sep: true },
-        { icon: 'plus', label: '新建文件夹', act: () => deskNew('folder') },
-        { icon: 'doc', label: '新建文本文档', act: () => deskNew('txt') },
-        { sep: true },
-        { icon: 'pc', label: '显示设置', act: () => WM.openApp('settings', { page: 'display' }) },
-        { icon: 'image', label: '个性化', act: () => WM.openApp('settings', { page: 'personalization' }) },
+        { icon: 'pc', label: '显示设置', act: () => openSettings('display') },
+        { icon: 'image', label: '个性化', act: () => openSettings('background') },
         { sep: true },
         { icon: 'more', label: '显示更多选项', sub: [
           { icon: 'list', label: '任务管理器', act: () => openApp('taskmgr') },
-          { icon: 'pc', label: '屏幕分辨率', act: () => toast('显示', `当前分辨率 ${innerWidth} × ${innerHeight}`) },
+          { icon: 'pc', label: '屏幕分辨率', act: () => openSettings('display') },
+          { icon: 'star', label: '恢复默认开始推荐项', act: () => { START_REC_HIDDEN.clear(); saveShell({ recommendedDismissed: [] }); document.dispatchEvent(new CustomEvent('shell-refresh-start')); toast('开始', '已恢复推荐项目。'); } },
           { icon: 'refresh', label: '刷新', act: refresh }
         ] }
       ]);
@@ -1030,14 +1982,22 @@
       if (t.closest('.cap, button, .wtab, .wtab-new, [data-restore], [data-purge]')) return false;
       return !!t.closest('#desktop, .ex-list, .win-titlebar, #dock');
     };
-    // 长按触发右键后，吞掉随之而来的 click；普通按钮不建立长按计时器。
+    // 只吞掉长按结束时的那一次 click；下一次新触摸按下时立即解除，不能影响快速连续操作。
+    let disposeSwallow = null;
     const swallowNextClick = () => {
-      const onClick = e => { e.stopPropagation(); e.preventDefault(); document.removeEventListener('click', onClick, true); };
+      if (disposeSwallow) disposeSwallow();
+      const onClick = e => { e.stopPropagation(); e.preventDefault(); if (disposeSwallow) disposeSwallow(); };
+      const timer = setTimeout(() => { if (disposeSwallow) disposeSwallow(); }, 900);
+      disposeSwallow = () => {
+        clearTimeout(timer);
+        document.removeEventListener('click', onClick, true);
+        disposeSwallow = null;
+      };
       document.addEventListener('click', onClick, true);
-      setTimeout(() => document.removeEventListener('click', onClick, true), 650);
     };
 
     document.addEventListener('pointerdown', e => {
+      if (disposeSwallow) disposeSwallow();
       if (!isTouch(e) || lockShown() || !canLongPress(e.target)) return;
       clear();
       start = { x: e.clientX, y: e.clientY, target: e.target };
@@ -1060,6 +2020,91 @@
     }, true);
     document.addEventListener('pointerup', clear, true);
     document.addEventListener('pointercancel', clear, true);
+
+    /* 触控兼容兜底：个别移动浏览器在 pointerdown 重绘、轻微移动或节点被替换后
+       不发送 click。仅在“有效 click 没有到达原控件”时补一次，避免重复触发。 */
+    const ACTIVATOR = 'button, a[href], input[type="checkbox"], input[type="radio"], input[type="button"], input[type="submit"], [role="button"], [role="switch"], [role="checkbox"], [role="tab"], [data-act], [data-go], [data-nav], [data-open], [data-setting], [data-sw], [data-cmd], [data-a], [data-m], [data-fly], [data-t], [data-l], [data-page], [data-tab], [data-item], [data-link], [data-res], [data-bm], [data-open-mark], [data-open-hist], [data-get], [data-check], [data-star], [data-del], [data-edit-task], [data-fav], [data-tool], .pt-color, .nt-dot, [data-d], [data-f], [data-i], [data-p], .ex-crumb[data-p], .app-nav-item[data-p], [data-v], .app-nav-item[data-v], .mc-ver[data-v], .mc-seg button[data-v], [data-n], [data-r], [data-file], .st-all-item, .notif-item, .tv-window, .vd-card, .set-nav-item, .set-row.click, .app-nav-item, .store-tab, .ex-nav-item, .ex-tile, .ex-crumb, .ctx-item, .st-pin, .st-rec, .cal-day, .cal2-day, .td-item, .ml-item, .nt-card, .nt-dot, .ch-item, .wx-chip, .mc-ver, .mp-item, .vd-item, .sl-card, .cd-node.file, .tm-tab, .tm-row .switch, .lk-lock, .lk-signin, .lk-sleep, .lk-off, [data-net-action], [data-net]';
+    const SCOPE = '.win-content, .win-titlebar, .flyout, .ctx, .app-modal-mask, .app-modal, .shell-dialog-mask, [role="dialog"], #dock, #taskview, #desktop-icons, #lock';
+    const EXCLUDED = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), textarea, select, [contenteditable="true"], canvas, .rz, .cap, .dicon, .ex-list [data-name], .mc-pad, .fz-pad, .mc-move, .fz-btn, .vw-cell';
+    let tap = null, fallbackTimer = 0, suppressNative = null;
+    const closestActivator = target => {
+      if (!(target instanceof Element)) return null;
+      if (target.closest(EXCLUDED) || !target.closest(SCOPE)) return null;
+      const a = target.closest(ACTIVATOR);
+      if (!a || !a.matches(ACTIVATOR) || a.closest('[disabled], [aria-disabled="true"], .dis')) return null;
+      if (!a.isConnected) return null;
+      const r = a.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) return null;
+      // 只补角色，不把普通文字、空白面板变成“按钮”。
+      if (!a.getAttribute('role') && !a.matches('button, a[href], input')) {
+        a.setAttribute('role', 'button');
+        if (!a.hasAttribute('tabindex')) a.tabIndex = 0;
+      }
+      return a;
+    };
+    const sameActivator = (a, b) => !!(a && b && (a === b || a.contains(b) || b.contains(a)));
+    document.addEventListener('click', e => {
+      if (e.__winTouchBoost) return;
+      if (suppressNative && performance.now() - suppressNative.time < 750) {
+        const s = suppressNative;
+        const near = Math.hypot(e.clientX - s.x, e.clientY - s.y) < 40;
+        if (near) {
+          e.preventDefault(); e.stopImmediatePropagation(); suppressNative = null; return;
+        }
+      }
+      if (tap && !tap.clicked) {
+        const near = Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 36;
+        if (sameActivator(tap.el, e.target) || near) tap.clicked = true;
+      }
+    }, true);
+    document.addEventListener('scroll', e => {
+      // 只取消控件所在滚动容器的滚动；手机地址栏引起的 document 滚动不应吞掉点击兜底。
+      if (tap && e.target instanceof Element && e.target.contains(tap.el)) tap.cancelled = true;
+    }, true);
+    document.addEventListener('contextmenu', () => { if (tap) tap.cancelled = true; }, true);
+    document.addEventListener('pointerdown', e => {
+      if (!isTouch(e)) return;
+      clearTimeout(fallbackTimer);
+      suppressNative = null;
+      const el = closestActivator(e.target);
+      if (!el || e.isPrimary === false) { tap = null; return; }
+      if (!el.getAttribute('role') && !el.matches('button, a[href], input')) {
+        el.setAttribute('role', 'button');
+        if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
+      }
+      tap = { id: e.pointerId, x: e.clientX, y: e.clientY, el, time: performance.now(), clicked: false, cancelled: false, moved: false };
+    }, true);
+    document.addEventListener('pointermove', e => {
+      if (tap && e.pointerId === tap.id && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 14) tap.moved = true;
+    }, true);
+    document.addEventListener('pointercancel', e => { if (tap && e.pointerId === tap.id) tap = null; }, true);
+    document.addEventListener('pointerup', e => {
+      if (!tap || e.pointerId !== tap.id) return;
+      const current = tap;
+      if (current.el instanceof Element && !current.el.getAttribute('role') && !current.el.matches('button, a[href], input')) {
+        current.el.setAttribute('role', 'button');
+        if (!current.el.hasAttribute('tabindex')) current.el.tabIndex = 0;
+      }
+      if (current.moved || current.cancelled || performance.now() - current.time > 900) { tap = null; return; }
+      fallbackTimer = setTimeout(() => {
+        if (tap === current) tap = null;
+        if (current.clicked || current.moved || current.cancelled) return;
+        let el = current.el;
+        // 仅当原节点已被重绘移除时才重新命中；原节点只是隐藏/换页时不能激活新页面的控件。
+        if (!el || !el.isConnected) {
+          const hit = document.elementFromPoint(e.clientX, e.clientY);
+          el = closestActivator(hit);
+        }
+        if (!el || !el.isConnected) return;
+        const r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) return;
+        if (e.clientY < r.top - 24 || e.clientY > r.bottom + 24) return;
+        const ev = new MouseEvent('click', { bubbles: true, cancelable: true, view: window, detail: 1, clientX: e.clientX, clientY: e.clientY });
+        ev.__winTouchBoost = true;
+        suppressNative = { el, x: e.clientX, y: e.clientY, time: performance.now() };
+        el.dispatchEvent(ev);
+      }, 340);
+    }, false);
   }
 
   /* ---------------- 全局 ---------------- */
@@ -1068,6 +2113,7 @@
     addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(Wallpaper.render, 150); });
     initFx();
     initDesktop();
+    initTaskView();
     initTray();
     initDock();
     initStart();
@@ -1076,34 +2122,70 @@
     initWidgets();
     initTouch();
     initLock();
+    syncShellSettings();
+    document.addEventListener('app-settings-external', e => {
+      settingsCache = Object.assign({}, diskStore().settings || {});
+      if (e.detail && e.detail.source === 'shell') syncShellSettings();
+      else if (e.detail && e.detail.patch) bridgeSettingsToApps(e.detail);
+      else syncShellSettings();
+    });
+    window.addEventListener('storage', e => {
+      if (e.key !== STORE_KEY || !e.newValue) return;
+      const next = diskStore();
+      settingsCache = Object.assign({}, next.settings || {});
+      syncShellSettings();
+      if (Array.isArray(next.calendarEvents)) renderCalendar();
+    });
+    document.addEventListener('fs-change', () => { if ($('#desktop-icons') && !document.body.classList.contains('locked')) renderDesktop(); });
 
     // 任务栏自动隐藏时：鼠标移到底部边缘即可唤出
-    document.addEventListener('pointermove', e => {
-      document.body.classList.toggle('dock-peek', e.clientY > innerHeight - 14);
-    });
+    const peekDock = y => {
+      if (!document.body.classList.contains('dock-auto')) return;
+      document.body.classList.toggle('dock-peek', y > innerHeight - 18);
+      if (y > innerHeight - 18) {
+        clearTimeout(window.__dockPeekTimer);
+        window.__dockPeekTimer = setTimeout(() => {
+          if (!$('#dock:hover') && !$('#start.open') && !$('#quick.open') && !$('#notif.open') && !$('#widgets.open')) document.body.classList.remove('dock-peek');
+        }, 2600);
+      }
+    };
+    document.addEventListener('pointermove', e => peekDock(e.clientY));
+    document.addEventListener('pointerdown', e => peekDock(e.clientY), true);
 
     // 点击外部关闭浮层
     document.addEventListener('pointerdown', e => {
       if (lockShown()) return;
-      if (e.target.closest('.flyout, #dock-tray, #tray-overflow, [data-fly], [data-act="start"], [data-act="search"], #tray-overflow-btn')) return;
+      if (e.target.closest('.flyout, .ctx, .ctx-sub, #dock-tray, #tray-overflow, [data-fly], [data-act="start"], [data-act="search"], #tray-overflow-btn')) return;
       closeAll();
     }, true);
     document.addEventListener('keydown', e => {
       if (lockShown()) return;
-      if (e.key === 'Escape') { closeAll(); closeCtx(); WM.taskView(false); return; }
-      if (e.key === 'OS' || (e.key === 'Meta' && !e.repeat)) { toggle('start'); return; }
+      if (e.key === 'Escape') {
+        if (taskViewOpen) { e.preventDefault(); closeTaskView(); }
+        else { closeAll(); closeCtx(); }
+        return;
+      }
+      if (e.key === 'OS' || (e.key === 'Meta' && !e.repeat)) { e.preventDefault(); toggle('start'); return; }
+      if (e.ctrlKey && (e.metaKey || e.altKey) && e.key === 'ArrowRight') {
+        e.preventDefault(); switchDesktop(desks[(desks.findIndex(d => d.id === activeDesk) + 1) % desks.length].id); return;
+      }
+      if (e.ctrlKey && (e.metaKey || e.altKey) && e.key === 'ArrowLeft') {
+        e.preventDefault(); switchDesktop(desks[(desks.findIndex(d => d.id === activeDesk) - 1 + desks.length) % desks.length].id); return;
+      }
+      if (e.ctrlKey && (e.metaKey || e.altKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); createDesktop(); return; }
       if (e.altKey && e.key === 'F4') { const w = WM.active(); if (w) WM.close(w); }
-      if (e.altKey && e.key === 'Tab') { e.preventDefault(); WM.taskView(); }
+      if (e.altKey && e.key === 'Tab') { e.preventDefault(); toggleTaskView(); }
     });
   }
 
   function clearNotifs() {
-    NOTIFS.length = 0;
-    const l = $('#notif .nc-list');
-    if (l) l.innerHTML = '<div class="nc-empty">没有新通知</div>';
+    NOTIFS = [];
+    saveNotifs();
+    document.querySelectorAll('.nc-list > .app-nc .nc-close').forEach(btn => btn.click());
+    renderNotifications();
   }
 
-  window.Shell = { toast, contextMenu, windowMenu, openApp, closeAll, toggle, lock, sleep, shutdown, restart, clearNotifs, APP, APPS };
+  window.Shell = { toast, contextMenu, windowMenu, openApp, openSettings, closeAll, toggle, lock, sleep, shutdown, restart, clearNotifs, toggleTaskView, APP, APPS };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();

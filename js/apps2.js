@@ -8,7 +8,7 @@
 
   /* ---------- 通用小工具 ---------- */
   const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&quot;' }[c]));
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const pad2 = n => String(n).padStart(2, '0');
   const mmss = s => { s = Math.max(0, Math.floor(s)); return `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`; };
@@ -17,6 +17,30 @@
   const rnd = seed => { let s = (Math.abs(seed) % 2147483647) || 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
   const hashStr = str => { let x = 7; for (let i = 0; i < str.length; i++) x = (x * 31 + str.charCodeAt(i)) % 1000003; return x; };
   const near = (arr, v) => arr.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a), arr[0]);
+  /* 同一次桌面会话内的轻量状态共享；不写磁盘、不引入依赖 */
+  const session = (() => {
+    const data = new Map();
+    return {
+      get(key, fallback) { return data.has(key) ? data.get(key) : fallback; },
+      set(key, value) { data.set(key, value); }
+    };
+  })();
+  const closeGuards = new Map();
+  const baseWMClose = WM.close;
+  WM.close = function (w, force) {
+    const guard = w && closeGuards.get(w.id);
+    if (guard && !force && guard() === false) return;
+    return baseWMClose.call(WM, w);
+  };
+  const ACH_SYNC = 'win11-achievement-progress';
+  const unlockAchievement = id => {
+    const a = (typeof XB_ACH !== 'undefined') && XB_ACH.find(x => x.id === id);
+    if (!a || a.state !== 'locked') return false;
+    a.state = 'ready';
+    document.dispatchEvent(new CustomEvent(ACH_SYNC, { detail: { id } }));
+    if (window.Shell && Shell.toast) Shell.toast('Xbox', `已达成“${a.name}”，可前往 Xbox 成就页领取`);
+    return true;
+  };
   /* 让 canvas 与 CSS 尺寸同步，返回 2D 上下文（已按 DPR 缩放） */
   const fit = cv => {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -324,7 +348,7 @@
           playBtn.dataset.tip = playing ? '暂停' : '播放';
           const mi = muted || vol === 0 ? 'volume-mute' : 'volume';
           if (muteBtn.dataset.icon !== mi) { muteBtn.dataset.icon = mi; muteBtn.innerHTML = Icon.glyph(mi); }
-          muteBtn.classList.toggle('on', muted);
+          muteBtn.classList.toggle('on', muted || vol === 0);
           subBtn.classList.toggle('on', subOn);
           const line = cur.subs[Math.floor(time / 5) % cur.subs.length];
           subEl.textContent = subOn ? line : '';
@@ -343,7 +367,10 @@
           seek.max = FILMS[film].dur * 10;
           sync();
         };
-        const setPlaying = v => { playing = v; last = 0; sync(); };
+        const setPlaying = v => {
+          if (v && time >= FILMS[film].dur) time = 0;
+          playing = v; last = 0; sync();
+        };
 
         const syncFs = () => {
           const on = !!document.fullscreenElement || fakeFs;
@@ -400,6 +427,14 @@
         seek.addEventListener('change', endScrub);
         window.addEventListener('pointerup', endScrub);
         cl.add(() => window.removeEventListener('pointerup', endScrub));
+        seek.addEventListener('keydown', e => {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            time = clamp(time + (e.key === 'ArrowLeft' ? -5 : 5), 0, FILMS[film].dur);
+            seek.value = Math.round(time * 10);
+            sync();
+          }
+        });
         volEl.addEventListener('input', () => { vol = +volEl.value; muted = vol === 0 ? muted : false; volp.textContent = vol + '%'; setRange(volEl); sync(); });
         q('.vd-view').addEventListener('dblclick', toggleFs);
 
@@ -511,6 +546,10 @@
         const sels = { from: q('select[data-k="from"]'), to: q('select[data-k="to"]') };
         const P = id => MP.pois.find(p => p.id === id);
 
+        [sels.from, sels.to].forEach(s => {
+          const emptyOption = document.createElement('option');
+          emptyOption.value = ''; emptyOption.textContent = '选择地点'; s.appendChild(emptyOption);
+        });
         MP.pois.forEach(p => {
           [sels.from, sels.to].forEach(s => { const o = document.createElement('option'); o.value = p.id; o.textContent = `${p.name}（${p.type}）`; s.appendChild(o); });
         });
@@ -547,7 +586,11 @@
           root.querySelectorAll('[data-k="mode"] button').forEach(x => x.classList.toggle('on', x.dataset.m === route.mode));
           if (!a || !b || a.id === b.id) {
             route.pts = null;
-            q('.mp-res').innerHTML = a && b && a.id === b.id ? '<span class="mp-warn">起点与终点相同，请重新选择</span>' : '<span class="mp-warn">请选择起点和终点</span>';
+            route.km = route.min = 0;
+            q('.mp-res').innerHTML = !a && !b
+              ? '<span class="mp-warn">请选择起点和终点</span>'
+              : a && b && a.id === b.id ? '<span class="mp-warn">起点与终点相同，请重新选择</span>'
+                : `<span class="mp-warn">请选择${!a ? '起点' : '终点'}</span>`;
             draw(); return;
           }
           const ya = near(MP.hy, a.y), xb = near(MP.vx, b.x);
@@ -746,7 +789,24 @@
         });
         sels.from.addEventListener('change', () => { route.from = sels.from.value; plan(); });
         sels.to.addEventListener('change', () => { route.to = sels.to.value; plan(); });
-        q('.mp-search input').addEventListener('input', e => { query = e.target.value; renderList(); draw(); });
+        const searchInput = q('.mp-search input');
+        const search = () => {
+          query = searchInput.value;
+          sel = null;
+          showInfo(null);
+          renderList();
+          draw();
+          const kw = query.trim().toLowerCase();
+          if (!kw) return;
+          const first = MP.pois.find(p => p.name.toLowerCase().includes(kw) || p.type.toLowerCase().includes(kw) || p.addr.toLowerCase().includes(kw));
+          if (first) select(first.id, true);
+        };
+        searchInput.addEventListener('input', () => { query = searchInput.value; renderList(); draw(); });
+        searchInput.addEventListener('keydown', e => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          search();
+        });
         listEl.addEventListener('click', e => { const it = e.target.closest('.mp-item'); if (it) select(it.dataset.id, true); });
         info.addEventListener('click', e => {
           const a = e.target.closest('[data-a]');
@@ -841,7 +901,7 @@ console.log('formatTime(125) =', formatTime(125));
 
   function createCode() {
     const cl = cleaner();
-    let tabs = [], active = -1, untitled = 0, msgTimer = 0;
+    let tabs = [], active = -1, untitled = 0, msgTimer = 0, treeCollapsed = false, closeConfirm = null;
 
     return WM.create({
       appId: 'code', title: 'Visual Studio Code', icon: 'code', tabbed: true, width: 1120, height: 700, minWidth: 700, minHeight: 440,
@@ -890,8 +950,8 @@ console.log('formatTime(125) =', formatTime(125));
         const renderTree = () => {
           const names = Object.keys(proj.children).sort();
           const t = cur();
-          tree.innerHTML = `<div class="cd-node dir">${Icon.glyph('chevron-down')}${Icon.glyph('folder')}<span>项目</span></div>` +
-            names.map(n => `<div class="cd-node file ${t && t.name === n ? 'sel' : ''}" data-name="${esc(n)}">${Icon.glyph('doc')}<span>${esc(n)}</span>${tabs.some(x => x.name === n && x.dirty) ? '<i class="cd-dot"></i>' : ''}</div>`).join('');
+          tree.innerHTML = `<div class="cd-node dir" data-a="toggle-tree" role="button" tabindex="0" aria-expanded="${!treeCollapsed}">${Icon.glyph(treeCollapsed ? 'chevron-right' : 'chevron-down')}${Icon.glyph('folder')}<span>项目</span></div>` +
+            (treeCollapsed ? '' : names.map(n => `<div class="cd-node file ${t && t.name === n ? 'sel' : ''}" data-name="${esc(n)}">${Icon.glyph('doc')}<span>${esc(n)}</span>${tabs.some(x => x.name === n && x.dirty) ? '<i class="cd-dot"></i>' : ''}</div>`).join(''));
         };
         const renderTabs = () => {
           w.tabsEl.innerHTML = tabs.map((t, i) => `<div class="wtab ${i === active ? 'active' : ''}" data-t="${i}">${Icon.html('code', 16).replace('<svg', '<svg class="ficon"')}<span class="tt">${esc(t.name)}${t.dirty ? ' ●' : ''}</span><span class="x" data-x="${i}">${Icon.glyph('close')}</span></div>`).join('') +
@@ -933,6 +993,7 @@ console.log('formatTime(125) =', formatTime(125));
           activate(tabs.length - 1);
         };
         const newFile = () => {
+          treeCollapsed = false;
           let name;
           do { name = `新建文件-${++untitled}.js`; } while (proj.children[name]);
           tabs.push({ name, text: '', dirty: true });
@@ -940,10 +1001,16 @@ console.log('formatTime(125) =', formatTime(125));
           area.focus();
         };
         const closeTab = i => {
-          tabs.splice(i, 1);
-          if (active >= tabs.length) active = tabs.length - 1;
-          else if (active > i) active--;
-          setEditor(); refresh();
+          const t = tabs[i];
+          if (!t) return;
+          const finish = () => {
+            tabs.splice(i, 1);
+            if (active >= tabs.length) active = tabs.length - 1;
+            else if (active > i) active--;
+            setEditor(); refresh();
+          };
+          if (t.dirty) confirmClose([t], finish);
+          else finish();
         };
         const say = msg => {
           msgEl.textContent = msg;
@@ -951,16 +1018,72 @@ console.log('formatTime(125) =', formatTime(125));
           msgTimer = setTimeout(() => { msgEl.textContent = ''; }, 2600);
           cl.add(() => clearTimeout(msgTimer));
         };
+        const storeTab = t => {
+          t.text = t === cur() ? area.value : t.text;
+          proj.children[t.name] = FSUtil.f('txt', FSUtil.nowStr(), cdSize(t.text), { text: t.text });
+          t.dirty = false;
+        };
         const save = () => {
           const t = cur();
           if (!t) { say('没有打开的文件'); return; }
-          t.text = area.value;
-          proj.children[t.name] = FSUtil.f('txt', FSUtil.nowStr(), cdSize(t.text), { text: t.text });
-          t.dirty = false;
+          storeTab(t);
           refresh();
+          FSUtil.fsChanged();
           say(`已保存 文档\\项目\\${t.name}`);
           Shell.toast('Visual Studio Code', `已保存“${t.name}”`);
         };
+        function confirmClose(dirtyTabs, after) {
+          if (closeConfirm) return;
+          const names = dirtyTabs.map(t => t.name).join('、');
+          closeConfirm = document.createElement('div');
+          closeConfirm.className = 'cd-confirm';
+          closeConfirm.innerHTML = `<div class="cd-dialog" role="dialog" aria-modal="true" aria-labelledby="cd-confirm-title">
+            <div class="cd-dialog-t" id="cd-confirm-title">保存对 ${esc(names)} 的更改？</div>
+            <div class="cd-dialog-s">未保存的更改将丢失。保存后再关闭，或选择“不保存”继续。</div>
+            <div class="cd-dialog-actions">
+              <button class="btn" data-close="cancel">取消</button>
+              <button class="btn" data-close="discard">不保存</button>
+              <button class="btn accent" data-close="save">保存</button>
+            </div>
+          </div>`;
+          w.contentEl.appendChild(closeConfirm);
+          const done = action => {
+            if (!closeConfirm) return;
+            closeConfirm.remove();
+            closeConfirm = null;
+            if (action === 'cancel') return;
+            if (action === 'save') {
+              dirtyTabs.forEach(storeTab);
+              refresh();
+              FSUtil.fsChanged();
+            }
+            after();
+          };
+          closeConfirm.addEventListener('click', e => {
+            const b = e.target.closest('[data-close]');
+            if (b) done(b.dataset.close);
+          });
+          closeConfirm.querySelector('[data-close="cancel"]').focus();
+        }
+        const requestWindowClose = () => {
+          if (closeConfirm) return false;
+          if (cur()) cur().text = area.value;
+          const dirty = tabs.filter(t => t.dirty);
+          if (dirty.length) { confirmClose(dirty, () => WM.close(w, true)); return false; }
+          return true;
+        };
+        closeGuards.set(w.id, requestWindowClose);
+        const guardCaptionClose = e => {
+          if (!e.target.closest('.cap-close') || !tabs.some(t => t.dirty)) return;
+          if (e.type === 'click' || e.pointerType !== 'mouse') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            WM.close(w);
+          }
+        };
+        const capClose = w.el.querySelector('.cap-close');
+        capClose.addEventListener('pointerup', guardCaptionClose, true);
+        capClose.addEventListener('click', guardCaptionClose, true);
         const outAppend = (text, cls) => {
           const d = document.createElement('div');
           d.className = 'cd-line' + (cls ? ' ' + cls : '');
@@ -1000,9 +1123,16 @@ console.log('formatTime(125) =', formatTime(125));
           const tb = e.target.closest('[data-t]');
           if (tb) activate(+tb.dataset.t);
         };
+        const toggleTree = () => { treeCollapsed = !treeCollapsed; renderTree(); };
         tree.addEventListener('click', e => {
+          if (e.target.closest('[data-a="toggle-tree"]')) { toggleTree(); return; }
           const n = e.target.closest('.cd-node.file');
           if (n) openFile(n.dataset.name);
+        });
+        tree.addEventListener('keydown', e => {
+          if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-a="toggle-tree"]')) {
+            e.preventDefault(); toggleTree();
+          }
         });
         q('.cd-side-h').addEventListener('click', e => { if (e.target.closest('[data-a="refresh"]')) { renderTree(); say('文件树已刷新'); } });
         q('.cd-toolbar').addEventListener('click', e => {
@@ -1038,6 +1168,12 @@ console.log('formatTime(125) =', formatTime(125));
         });
         const onKey = e => {
           if (!alive(w) || (WM.active() !== w && !w.el.contains(document.activeElement))) return;
+          if (closeConfirm && e.key === 'Escape') {
+            e.preventDefault();
+            closeConfirm.querySelector('[data-close="cancel"]').click();
+            return;
+          }
+          if (closeConfirm) return;
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
         };
         window.addEventListener('keydown', onKey);
@@ -1046,7 +1182,7 @@ console.log('formatTime(125) =', formatTime(125));
         renderTree();
         openFile('main.js');
         outAppend('输出面板：点击“运行”执行当前文件，console.log 的内容会显示在这里。', 'dim');
-        w.onClose = () => { w.tabsEl.onclick = null; cl.run(); };
+        w.onClose = () => { closeGuards.delete(w.id); w.tabsEl.onclick = null; cl.run(); };
       }
     });
   }
@@ -1133,8 +1269,11 @@ console.log('formatTime(125) =', formatTime(125));
               ${a.state === 'ready' ? `<button class="btn accent" data-claim="${a.id}">领取成就</button>` : `<span class="xb-st">${a.state === 'claimed' ? '已解锁' : '未解锁'}</span>`}
             </div>`).join('') : '<div class="app-empty">该筛选条件下没有成就</div>'}</div>`;
         };
-        const renderFr = () => {
+        const renderFr = (focusInput = false, draftOverride = null) => {
           const f = XB_FRIENDS.find(x => x.id === fid) || XB_FRIENDS[0];
+          const oldInput = main.querySelector('.xb-input input');
+          const draft = draftOverride != null ? draftOverride : (oldInput ? oldInput.value : '');
+          const restoreFocus = focusInput || (oldInput && document.activeElement === oldInput);
           main.innerHTML = `<div class="xb-fr">
             <div class="xb-flist">${XB_FRIENDS.map(x => `<div class="xb-fitem ${x.id === fid ? 'sel' : ''}" data-fid="${x.id}">
               <div class="xb-av" style="background:${x.color}">${esc(x.name[0])}</div>
@@ -1149,11 +1288,17 @@ console.log('formatTime(125) =', formatTime(125));
                 <button class="btn" data-a="invite">${Icon.glyph('gamepad')}邀请对战</button>
               </div>
               <div class="xb-thread">${f.msgs.length ? f.msgs.map(m => `<div class="xb-msg ${m[0] === 'me' ? 'me' : ''}">${esc(m[1])}</div>`).join('') : '<div class="app-empty">还没有聊天记录，发一条消息打个招呼吧。</div>'}</div>
-              <div class="xb-input"><div class="textbox"><input placeholder="发送消息给 ${esc(f.name)}"></div><button class="btn accent" data-a="send">${Icon.glyph('send')}发送</button></div>
+              <div class="xb-input"><div class="textbox"><input placeholder="发送消息给 ${esc(f.name)}" value="${esc(draft)}"></div><button class="btn accent" data-a="send">${Icon.glyph('send')}发送</button></div>
             </div>
           </div>`;
           const th = main.querySelector('.xb-thread');
           th.scrollTop = th.scrollHeight;
+          if (restoreFocus) {
+            const inp = main.querySelector('.xb-input input');
+            inp.focus();
+            const end = inp.value.length;
+            inp.setSelectionRange(end, end);
+          }
         };
         const render = () => {
           navs.forEach(n => n.classList.toggle('sel', n.dataset.tab === tab));
@@ -1168,7 +1313,7 @@ console.log('formatTime(125) =', formatTime(125));
           const t = text.trim();
           if (!t) return;
           f.msgs.push(['me', t]);
-          renderFr();
+          renderFr(true, '');
           const id = setTimeout(() => {
             if (!alive(w)) return;
             f.msgs.push(['them', XB_REPLY[Math.floor(Math.random() * XB_REPLY.length)]]);
@@ -1201,15 +1346,26 @@ console.log('formatTime(125) =', formatTime(125));
           const fl = e.target.closest('[data-f]');
           if (fl) { filter = fl.dataset.f; renderAch(); return; }
           const fi = e.target.closest('[data-fid]');
-          if (fi) { fid = fi.dataset.fid; renderFr(); return; }
+          if (fi) { fid = fi.dataset.fid; renderFr(false, ''); return; }
           const act = e.target.closest('[data-a]');
           if (!act) return;
-          if (act.dataset.a === 'send') { const inp = main.querySelector('.xb-input input'); send(inp.value); }
-          else if (act.dataset.a === 'invite') send(`邀请你一起玩 ${XB_GAMES[0].name}`);
+          if (act.dataset.a === 'send') {
+            const inp = main.querySelector('.xb-input input');
+            send(inp.value);
+          } else if (act.dataset.a === 'invite') {
+            const friend = XB_FRIENDS.find(x => x.id === fid);
+            const game = XB_GAMES.find(g => friend && friend.game.includes(g.name)) || XB_GAMES[0];
+            send(`邀请你一起玩 ${game.name}`);
+            Shell.toast('Xbox', `已向 ${friend ? friend.name : '好友'} 发送《${game.name}》对战邀请`);
+          }
         });
         main.addEventListener('keydown', e => {
-          if (e.key === 'Enter' && e.target.closest('.xb-input')) { e.preventDefault(); send(e.target.value); }
+          if (e.key === 'Enter' && e.target.closest('.xb-input')) { e.preventDefault(); const text = e.target.value; e.target.value = ''; send(text); }
         });
+
+        const onAchSync = () => { if (alive(w)) render(); };
+        document.addEventListener(ACH_SYNC, onAchSync);
+        cl.add(() => document.removeEventListener(ACH_SYNC, onAchSync));
 
         render();
         w.onClose = () => { timers.forEach(clearTimeout); cl.run(); };
@@ -1226,7 +1382,7 @@ console.log('formatTime(125) =', formatTime(125));
   const cardName = c => SUITS[c.s] + RANKS[c.r];
 
   function createSolitaire() {
-    let state = null, undo = [], moves = 0, secs = 0, started = false, won = false, sel = null, hint = null, tick = 0;
+    let state = null, undo = [], moves = 0, secs = 0, started = false, won = false, sel = null, hint = null, tick = 0, lastAuto = null;
     const cl = cleaner();
 
     return WM.create({
@@ -1294,6 +1450,8 @@ console.log('formatTime(125) =', formatTime(125));
           sel = null;
           hint = null;
           msgEl.textContent = '';
+          if (moves === 50) unlockAchievement('a3');
+          if (state.found.filter(p => p.length && p[p.length - 1].r === 1).length === 4) unlockAchievement('a2');
           if (state.found.every(p => p.length === 13)) {
             won = true;
             winEl.hidden = false;
@@ -1330,6 +1488,9 @@ console.log('formatTime(125) =', formatTime(125));
           afterMove();
         };
         const autoMove = (key, cid) => {
+          const now = performance.now(), autoKey = `${key}:${cid}`;
+          if (lastAuto && lastAuto.key === autoKey && now - lastAuto.time < 350) { lastAuto = null; return; }
+          lastAuto = { key: autoKey, time: now };
           const pile = getPile(key);
           const idx = pile.findIndex(c => c.id === cid);
           if (idx < 0 || !pile[idx].up) return;
@@ -1397,6 +1558,11 @@ console.log('formatTime(125) =', formatTime(125));
           const pileEl = e.target.closest('[data-p]');
           if (!pileEl) return;
           const cardEl = e.target.closest('.sl-card');
+          /* 第一击的选中重绘会替换卡牌节点，部分浏览器不再补发 dblclick；第二击直接处理双击。 */
+          if (e.detail >= 2 && cardEl && !won) {
+            autoMove(pileEl.dataset.p, +cardEl.dataset.cid);
+            return;
+          }
           onClick(pileEl.dataset.p, cardEl ? +cardEl.dataset.cid : -1);
         });
         board.addEventListener('dblclick', e => {
@@ -1521,7 +1687,7 @@ console.log('formatTime(125) =', formatTime(125));
     const keys = { left: false, right: false, up: false, down: false };
     const p = { x: 30, y: 10, vx: 0, vy: 0, w: 0.6, h: 1.75, onGround: false, face: 1 };
     const hot = MC_HOT.map(id => ({ id, n: cfg.mode === '创造' ? Infinity : 32 }));
-    let slot = 0, mode = 'break', night = 0, nightTarget = 0, raf = 0, last = 0, noteTimer = 0, hover = null, cam = { x: 0, y: 0 };
+    let slot = 0, mode = 'break', night = 0, nightTarget = 0, paused = false, raf = 0, last = 0, noteTimer = 0, hover = null, cam = { x: 0, y: 0 };
     let placed = 0, broken = 0;
 
     const gen = () => {
@@ -1651,12 +1817,17 @@ console.log('formatTime(125) =', formatTime(125));
       cam.y = clamp(p.y + p.h / 2 - ch / 2 / TS, 0, Math.max(0, HH - ch / TS));
       const x0 = Math.max(0, Math.floor(cam.x)), x1 = Math.min(WW - 1, Math.floor(cam.x + cw / TS) + 1);
       const y0 = Math.max(0, Math.floor(cam.y)), y1 = Math.min(HH - 1, Math.floor(cam.y + ch / TS) + 1);
+      const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2, viewR = cfg.dist * 2;
       for (let y = y0; y <= y1; y++) {
         for (let x = x0; x <= x1; x++) {
+          if (Math.hypot(x + 0.5 - pcx, y + 0.5 - pcy) > viewR) continue;
           const t = tiles[y * WW + x];
           if (t) drawTile(c, t, Math.round((x - cam.x) * TS), Math.round((y - cam.y) * TS));
         }
       }
+      const vg = c.createRadialGradient((pcx - cam.x) * TS, (pcy - cam.y) * TS, viewR * TS * 0.68, (pcx - cam.x) * TS, (pcy - cam.y) * TS, viewR * TS);
+      vg.addColorStop(0, 'rgba(4,8,16,0)'); vg.addColorStop(1, 'rgba(4,8,16,.72)');
+      c.fillStyle = vg; c.fillRect(0, 0, cw, ch);
       /* 悬停方块 */
       if (hover) {
         c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 2;
@@ -1674,7 +1845,7 @@ console.log('formatTime(125) =', formatTime(125));
       if (night > 0.02) { c.fillStyle = `rgba(4,8,30,${(night * 0.5).toFixed(3)})`; c.fillRect(0, 0, cw, ch); }
     };
 
-    let cv, hotEl, noteEl, hudPos, hudClock, hudMode, modeBtn, dayBtn;
+    let cv, hotEl, noteEl, hudPos, hudClock, hudMode, modeBtn, dayBtn, pauseBtn, pauseEl;
     return WM.create({
       appId: 'minecraft-game', title: 'MINECRAFT', icon: 'gamepad', width: 1000, height: 640, minWidth: 660, minHeight: 460,
       content: `<div class="mc-game">
@@ -1685,18 +1856,34 @@ console.log('formatTime(125) =', formatTime(125));
             <div class="mc-hud-r">
               <button class="btn" data-a="daynight">${Icon.glyph('moon')}切换昼夜</button>
               <button class="btn" data-a="mode">${Icon.glyph('brush')}模式：破坏</button>
+              <button class="btn" data-a="pause">${Icon.glyph('pause')}暂停</button>
               <button class="btn" data-a="reset">${Icon.glyph('refresh')}重置世界</button>
             </div>
           </div>
           <div class="mc-note"></div>
+          <div class="mc-pause" hidden>
+            <div class="mc-pause-card">
+              <div class="mc-pause-t">游戏已暂停</div>
+              <div class="mc-pause-s">按 Esc 或点击“继续游戏”返回世界</div>
+              <button class="btn accent" data-a="resume">${Icon.glyph('play')}继续游戏</button>
+            </div>
+          </div>
+          <div class="mc-pad" aria-label="触摸移动控制">
+            <button class="mc-move" data-k="left" aria-label="向左移动">${Icon.glyph('chevron-left')}</button>
+            <button class="mc-move" data-k="up" aria-label="跳跃或向上飞">${Icon.glyph('chevron-up')}</button>
+            <button class="mc-move" data-k="down" aria-label="向下">${Icon.glyph('chevron-down')}</button>
+            <button class="mc-move" data-k="right" aria-label="向右移动">${Icon.glyph('chevron-right')}</button>
+          </div>
         </div>
         <div class="mc-hot"></div>
       </div>`,
       onMount(w, root) {
         const q = s => root.querySelector(s);
         cv = q('.mc-stage canvas'); hotEl = q('.mc-hot'); noteEl = q('.mc-note');
+        const pad = q('.mc-pad');
         hudPos = q('.mc-pos'); hudClock = q('.mc-clock'); hudMode = q('.mc-stat2');
         modeBtn = q('[data-a="mode"]'); dayBtn = q('[data-a="daynight"]');
+        pauseBtn = q('[data-a="pause"]'); pauseEl = q('.mc-pause');
 
         const note = t => {
           noteEl.textContent = t;
@@ -1712,6 +1899,15 @@ console.log('formatTime(125) =', formatTime(125));
             <span class="mc-key">${i + 1}</span>
           </button>`).join('');
         };
+        const setPaused = v => {
+          paused = v;
+          Object.keys(keys).forEach(k => { keys[k] = false; });
+          pad.querySelectorAll('.mc-move.down').forEach(b => b.classList.remove('down'));
+          hover = null;
+          pauseEl.hidden = !paused;
+          last = 0;
+          syncHud();
+        };
         const syncHud = () => {
           const pos = `坐标 X ${Math.floor(p.x)} · Y ${Math.floor(HH - p.y - p.h)}`;
           if (hudPos.textContent !== pos) hudPos.textContent = pos;
@@ -1723,20 +1919,24 @@ console.log('formatTime(125) =', formatTime(125));
           if (modeBtn.dataset.k !== mk) { modeBtn.dataset.k = mk; modeBtn.innerHTML = Icon.glyph('brush') + mk; }
           const dk = nightTarget ? '切换到白天' : '切换到夜晚';
           if (dayBtn.dataset.k !== dk) { dayBtn.dataset.k = dk; dayBtn.innerHTML = Icon.glyph(nightTarget ? 'sun' : 'moon') + dk; }
+          const pk = paused ? '继续' : '暂停';
+          if (pauseBtn.dataset.k !== pk) { pauseBtn.dataset.k = pk; pauseBtn.innerHTML = Icon.glyph(paused ? 'play' : 'pause') + pk; }
         };
         const tileAt = e => {
           const r = cv.getBoundingClientRect();
           return [Math.floor((e.clientX - r.left) / TS + cam.x), Math.floor((e.clientY - r.top) / TS + cam.y)];
         };
         const reach = (tx, ty) => Math.hypot(tx + 0.5 - (p.x + p.w / 2), ty + 0.5 - (p.y + p.h / 2)) <= 6;
+        const inRenderDistance = (tx, ty) => Math.hypot(tx + 0.5 - p.x, ty + 0.5 - p.y) <= cfg.dist * 2;
 
-        cv.addEventListener('pointermove', e => { const t = tileAt(e); hover = reach(t[0], t[1]) ? t : null; });
+        cv.addEventListener('pointermove', e => { const t = tileAt(e); hover = reach(t[0], t[1]) && inRenderDistance(t[0], t[1]) ? t : null; });
         cv.addEventListener('pointerleave', () => { hover = null; });
         cv.addEventListener('contextmenu', e => e.preventDefault());
         cv.addEventListener('pointerdown', e => {
+          if (paused) return;
           const [tx, ty] = tileAt(e);
           if (tx < 0 || ty < 0 || tx >= WW || ty >= HH) return;
-          if (!reach(tx, ty)) { note('距离太远，够不到那个方块'); return; }
+          if (!reach(tx, ty) || !inRenderDistance(tx, ty)) { note('距离太远，够不到那个方块'); return; }
           const creative = cfg.mode === '创造';
           const placing = e.button === 2 || mode === 'place';
           if (placing) {
@@ -1747,6 +1947,7 @@ console.log('formatTime(125) =', formatTime(125));
             set(tx, ty, b.id);
             if (!creative) b.n--;
             placed++;
+            unlockAchievement('a4');
             note(`放置了${MC_BLOCKS[b.id].name}`);
           } else {
             const cur = at(tx, ty);
@@ -1754,6 +1955,7 @@ console.log('formatTime(125) =', formatTime(125));
             if (cur === 9) { note('基岩无法破坏'); return; }
             set(tx, ty, 0);
             broken++;
+            if (broken >= 20) unlockAchievement('a5');
             const hb = hot.find(x => x.id === cur);
             if (hb && !creative) hb.n++;
             note(`破坏了${MC_BLOCKS[cur].name}`);
@@ -1770,10 +1972,14 @@ console.log('formatTime(125) =', formatTime(125));
           const b = e.target.closest('[data-a]');
           if (!b) return;
           const a = b.dataset.a;
-          if (a === 'daynight') { nightTarget = nightTarget ? 0 : 1; note(nightTarget ? '夜幕降临' : '天亮了'); }
+          if (a === 'daynight') { nightTarget = nightTarget ? 0 : 1; if (nightTarget) unlockAchievement('a6'); note(nightTarget ? '夜幕降临' : '天亮了'); }
           else if (a === 'mode') { mode = mode === 'break' ? 'place' : 'break'; note(mode === 'break' ? '左键破坏方块' : '左键放置方块'); }
-          else if (a === 'reset') { gen(); placed = broken = 0; note('世界已重新生成'); renderHot(); }
+          else if (a === 'pause') setPaused(!paused);
+          else if (a === 'reset') { setPaused(false); gen(); placed = broken = 0; note('世界已重新生成'); renderHot(); }
           syncHud();
+        });
+        pauseEl.addEventListener('click', e => {
+          if (e.target.closest('[data-a="resume"]')) setPaused(false);
         });
         const keyOf = e => {
           const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -1785,11 +1991,30 @@ console.log('formatTime(125) =', formatTime(125));
         };
         const onKeyDown = e => {
           if (WM.active() !== w) return;
+          if (e.key === 'Escape') { e.preventDefault(); setPaused(!paused); return; }
+          if (paused) return;
           const k = keyOf(e);
           if (k) { keys[k] = true; e.preventDefault(); return; }
           if (/^[1-8]$/.test(e.key)) { slot = +e.key - 1; renderHot(); }
         };
         const onKeyUp = e => { const k = keyOf(e); if (k) keys[k] = false; };
+        const setPadKey = (btn, down) => {
+          if (paused) return;
+          const k = btn && btn.dataset.k;
+          if (k) keys[k] = down;
+          if (btn) btn.classList.toggle('down', down);
+        };
+        pad.addEventListener('pointerdown', e => {
+          const btn = e.target.closest('[data-k]');
+          if (!btn) return;
+          e.preventDefault(); e.stopPropagation();
+          try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件可能无法捕获 */ }
+          setPadKey(btn, true);
+        });
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => pad.addEventListener(ev, e => {
+          const btn = e.target.closest('[data-k]');
+          if (btn) setPadKey(btn, false);
+        }));
         window.addEventListener('keydown', onKeyDown);
         window.addEventListener('keyup', onKeyUp);
         cl.add(() => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); });
@@ -1802,13 +2027,13 @@ console.log('formatTime(125) =', formatTime(125));
           if (!alive(w)) { raf = 0; return; }
           const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
           last = now;
-          step(dt);
+          if (!paused) step(dt);
           draw();
           syncHud();
           raf = requestAnimationFrame(frame);
         };
         raf = requestAnimationFrame(frame);
-        w.onClose = () => { cancelAnimationFrame(raf); clearTimeout(noteTimer); cl.run(); };
+        w.onClose = () => { Object.keys(keys).forEach(k => { keys[k] = false; }); cancelAnimationFrame(raf); clearTimeout(noteTimer); cl.run(); };
       }
     });
   }
@@ -1870,7 +2095,7 @@ console.log('formatTime(125) =', formatTime(125));
         { name: '林晓雨', color: '#ff6b6b', ai: 228, idx: 4, off: 22 },
         { name: '陈默', color: '#3ed07f', ai: 206, idx: 6, off: -22 },
         { name: '王梓涵', color: '#ffc83d', ai: 186, idx: 8, off: 22 }
-      ].map(c => Object.assign(c, place(c.idx, c.off), { v: 0, lap: 1, d: 0, cp: false, lapStart: 0, best: 0, done: false }));
+      ].map(c => Object.assign(c, place(c.idx, c.off), { v: 0, lap: 1, d: 0, cp: false, lapStart: 0, best: 0, done: false, cleanLap: true }));
       pl = cars[0];
       time = 0; countdown = 3; cdT = 0; paused = false; hits = 0; hitCd = 0; lapMsg = '';
       const res = document.querySelector('.fz-res');
@@ -1885,6 +2110,10 @@ console.log('formatTime(125) =', formatTime(125));
         if (!car.best || lt < car.best) car.best = lt;
         car.lapStart = time;
         car.cp = false;
+        if (car === pl) {
+          if (car.cleanLap) unlockAchievement('a8');
+          car.cleanLap = true;
+        }
         car.lap++;
         if (car.lap > FZ_LAPS) { car.lap = FZ_LAPS; car.done = true; }
         else if (car === pl) lapMsg = `第 ${car.lap} 圈 · 上一圈 ${lt.toFixed(1)} 秒`;
@@ -1930,6 +2159,7 @@ console.log('formatTime(125) =', formatTime(125));
             b.x += nx * push; b.y += ny * push;
             const avg = (a.v + b.v) / 2;
             a.v = avg * 0.92; b.v = avg * 0.92;
+            if (a === pl || b === pl) pl.cleanLap = false;
             if ((a === pl || b === pl) && hitCd <= 0) { hits++; hitCd = 0.7; }
           }
         }
@@ -2050,6 +2280,8 @@ console.log('formatTime(125) =', formatTime(125));
         };
         const finish = () => {
           const order = [...cars].sort((a, b) => (b.lap - a.lap) || (b.idx - a.idx));
+          unlockAchievement('a7');
+          if (Math.abs(pl.v) * 0.7 > 200) unlockAchievement('a9');
           hud.res.hidden = false;
           q('.fz-res-s').innerHTML = `用时 <b>${fmt(time)}</b> · 排名 <b>第 ${order.indexOf(pl) + 1} 名</b><br>最快圈 <b>${pl.best ? pl.best.toFixed(1) + ' 秒' : '--'}</b> · 碰撞 <b>${hits}</b> 次`;
         };
@@ -2057,8 +2289,10 @@ console.log('formatTime(125) =', formatTime(125));
         root.querySelector('.fz-bar').addEventListener('click', e => {
           const b = e.target.closest('[data-a]');
           if (!b) return;
-          if (b.dataset.a === 'pause') paused = !paused;
-          else reset();
+          if (b.dataset.a === 'pause') {
+            paused = !paused;
+            if (paused) Object.keys(keys).forEach(k => { keys[k] = false; });
+          } else reset();
           sync();
         });
         hud.res.addEventListener('click', e => { if (e.target.closest('[data-a="again"]')) { reset(); sync(); } });
@@ -2114,13 +2348,14 @@ console.log('formatTime(125) =', formatTime(125));
   const TM_PUB = { minecraft: 'Mojang Studios', forza: 'Xbox Game Studios', code: 'Microsoft Corporation', xbox: 'Xbox Game Studios', solitaire: 'Xbox Game Studios' };
   const TM_IMPACT = { edge: '高', store: '高', code: '高', forza: '高', minecraft: '高', xbox: '高', notepad: '低', calculator: '低', notes: '低', todo: '低', clock: '低', about: '低', viewer: '低' };
   const TM_CHARTS = [['cpu', 'CPU', '#60cdff'], ['mem', '内存', '#b388ff'], ['disk', '磁盘', '#3ed07f'], ['net', '网络', '#ffc83d']];
+  const TM_STARTUP = session.get('taskmgr-startup', { disabled: new Set() });
 
   function createTaskmgr() {
     const cl = cleaner();
     const stats = new Map();
     const hist = { cpu: [], mem: [], disk: [], net: [] };
     const MAXH = 60;
-    let tab = 'proc', live = true, disabled = new Set(), tProc = 0, tPerf = 0;
+    let tab = 'proc', live = true, tProc = 0, tPerf = 0;
 
     return WM.create({
       appId: 'taskmgr', title: '任务管理器', icon: 'settings', width: 940, height: 620, minWidth: 620, minHeight: 420,
@@ -2145,17 +2380,30 @@ console.log('formatTime(125) =', formatTime(125));
           return m;
         };
         const prune = () => { const ids = new Set(WM.list().map(x => x.id)); [...stats.keys()].forEach(k => { if (!ids.has(k)) stats.delete(k); }); };
+        const procRow = win => {
+          const m = metric(win);
+          return `<div class="tm-row" data-pid="${esc(win.id)}"><span class="tm-name">${Icon.html(win.icon, 16)}<span>${esc(win.title || win.appId)}</span></span>
+            <span class="tm-st">${win.minimized ? '已最小化' : '正在运行'}</span>
+            <span class="tm-num">${m.cpu.toFixed(1)}%</span>
+            <span class="tm-num">${Math.round(m.mem)} MB</span>
+            <span><button class="btn tm-end" data-end="${win.id}">结束任务</button></span></div>`;
+        };
+        const updateProcStats = () => {
+          if (tab !== 'proc') return;
+          const rows = [...body.querySelectorAll('.tm-row[data-pid]')];
+          rows.forEach(row => {
+            const win = WM.get(row.dataset.pid);
+            if (!win) return;
+            const m = metric(win);
+            row.querySelector('.tm-st').textContent = win.minimized ? '已最小化' : '正在运行';
+            row.querySelector('.tm-num').textContent = m.cpu.toFixed(1) + '%';
+            row.querySelectorAll('.tm-num')[1].textContent = Math.round(m.mem) + ' MB';
+          });
+        };
         const renderProc = () => {
           const list = WM.list();
           body.innerHTML = `<div class="tm-head"><span>应用</span><span>状态</span><span>CPU</span><span>内存</span><span>操作</span></div>` +
-            (list.length ? list.map(win => {
-              const m = metric(win);
-              return `<div class="tm-row"><span class="tm-name">${Icon.html(win.icon, 16)}<span>${esc(win.title || win.appId)}</span></span>
-                <span class="tm-st">${win.minimized ? '已最小化' : '正在运行'}</span>
-                <span class="tm-num">${m.cpu.toFixed(1)}%</span>
-                <span class="tm-num">${Math.round(m.mem)} MB</span>
-                <span><button class="btn tm-end" data-end="${win.id}">结束任务</button></span></div>`;
-            }).join('') : '<div class="app-empty">当前没有正在运行的应用窗口</div>');
+            (list.length ? list.map(procRow).join('') : '<div class="app-empty">当前没有正在运行的应用窗口</div>');
         };
         const renderPerf = () => {
           body.innerHTML = `<div class="tm-perf">${TM_CHARTS.map(([k, n]) => `<div class="card tm-chart">
@@ -2197,7 +2445,7 @@ console.log('formatTime(125) =', formatTime(125));
           const ids = Object.keys(window.Apps);
           body.innerHTML = `<div class="tm-head tm-start"><span>应用</span><span>发布者</span><span>启动影响</span><span>状态</span><span>开机启动</span></div>` +
             ids.map(id => {
-              const on = !disabled.has(id);
+              const on = !TM_STARTUP.disabled.has(id);
               const ic = Icon.APPS[id] ? Icon.html(id, 20) : Icon.html('apps', 20);
               return `<div class="tm-row tm-start"><span class="tm-name">${ic}<span>${esc(TM_LABEL[id] || id)}</span></span>
                 <span class="tm-st">${esc(TM_PUB[id] || 'Microsoft Corporation')}</span>
@@ -2233,22 +2481,35 @@ console.log('formatTime(125) =', formatTime(125));
         });
         body.addEventListener('click', e => {
           const end = e.target.closest('[data-end]');
-          if (end) { const win = WM.get(end.dataset.end); if (win) WM.close(win); return; }
+          if (end) { const win = WM.get(end.dataset.end); if (win) WM.close(win, true); return; }
           const sw = e.target.closest('.switch');
           if (sw) {
             const id = sw.dataset.id;
-            if (disabled.has(id)) disabled.delete(id); else disabled.add(id);
-            const on = !disabled.has(id);
+            if (TM_STARTUP.disabled.has(id)) TM_STARTUP.disabled.delete(id); else TM_STARTUP.disabled.add(id);
+            const on = !TM_STARTUP.disabled.has(id);
+            session.set('taskmgr-startup', TM_STARTUP);
             Shell.toast('任务管理器', `${TM_LABEL[id] || id} 的开机启动已${on ? '启用' : '禁用'}`);
             renderStart();
           }
         });
-        const onWin = () => { if (!live || !alive(w)) return; prune(); if (tab === 'proc') renderProc(); const list = WM.list(); sumEl.textContent = `${list.length} 个窗口 · CPU ${list.reduce((s, x) => s + metric(x).cpu, 0).toFixed(1)}% · 内存 ${Math.round(list.reduce((s, x) => s + metric(x).mem, 0))} MB`; };
+        const onWin = () => {
+          if (!live || !alive(w)) return;
+          prune();
+          if (tab === 'proc') {
+            const ids = WM.list().map(x => x.id);
+            const rendered = [...body.querySelectorAll('.tm-row[data-pid]')].map(x => x.dataset.pid);
+            /* 焦点切换也会触发 onChange；仅窗口集合变化时重建，避免替换正在点击的按钮。 */
+            if (JSON.stringify(ids) !== JSON.stringify(rendered)) renderProc();
+            else updateProcStats();
+          }
+          const list = WM.list();
+          sumEl.textContent = `${list.length} 个窗口 · CPU ${list.reduce((s, x) => s + metric(x).cpu, 0).toFixed(1)}% · 内存 ${Math.round(list.reduce((s, x) => s + metric(x).mem, 0))} MB`;
+        };
         WM.onChange(onWin);
         tProc = setInterval(() => {
           if (!alive(w)) return;
           stats.forEach(m => { m.cpu = clamp(m.cpu + (Math.random() - 0.5) * 1.2, 0.1, 14); m.mem = clamp(m.mem + (Math.random() - 0.5) * 8, 24, 512); });
-          if (tab === 'proc') renderProc();
+          updateProcStats();
           onWin();
         }, 2000);
         tPerf = setInterval(() => { if (alive(w)) sample(); }, 1000);
@@ -2490,10 +2751,117 @@ console.log('formatTime(125) =', formatTime(125));
   }
 
   /* ==========================================================================
+     照片 / 天气的轻量补强（不改动 apps.js 的既有绘制与预报逻辑）
+     ========================================================================== */
+  function enhancePhotos(opts, baseCreate) {
+    const w = baseCreate(opts || {});
+    const root = w.contentEl, cv = root.querySelector('.ph-stage canvas');
+    const nameEl = root.querySelector('.ph-name'), slideBtn = root.querySelector('[data-a="slide"]');
+    const actions = ['prev', 'next', 'zin', 'zout', 'rot', 'reset', 'slide', 'del']
+      .map(a => root.querySelector(`[data-a="${a}"]`)).filter(Boolean);
+    let empty = FSUtil.imageFiles().length === 0, emptyTimer = 0;
+    const drawEmpty = () => {
+      const c = cv.getContext('2d');
+      c.fillStyle = '#0b0b0b'; c.fillRect(0, 0, cv.width, cv.height);
+      c.fillStyle = 'rgba(255,255,255,.62)';
+      c.font = '20px "Segoe UI Variable Text","Microsoft YaHei UI",sans-serif';
+      c.textAlign = 'center';
+      c.fillText('图片文件夹中没有照片', cv.width / 2, cv.height / 2 - 4);
+      c.fillStyle = 'rgba(255,255,255,.38)';
+      c.font = '14px "Segoe UI Variable Text","Microsoft YaHei UI",sans-serif';
+      c.fillText('从相机拍照或把图片放入“图片”文件夹后即可查看', cv.width / 2, cv.height / 2 + 26);
+      cv.style.transform = 'none';
+    };
+    const syncEmpty = () => {
+      const isEmpty = FSUtil.imageFiles().length === 0;
+      if (isEmpty && !empty && slideBtn.classList.contains('on')) slideBtn.click();
+      actions.forEach(b => { b.disabled = isEmpty; });
+      if (!isEmpty && empty) {
+        empty = false;
+        /* 直接调用原查看器刷新，绕过空图库时已禁用的导航按钮 */
+        const target = root.querySelector('[data-a="next"]');
+        if (target) { target.disabled = false; target.click(); }
+      }
+      if (isEmpty) {
+        empty = true;
+        nameEl.textContent = '图片文件夹为空';
+        w.titleEl.textContent = '照片';
+        drawEmpty();
+        clearTimeout(emptyTimer);
+        emptyTimer = setTimeout(() => { if (FSUtil.imageFiles().length === 0 && alive(w)) drawEmpty(); }, 180);
+      }
+    };
+    const onFs = () => { if (alive(w)) syncEmpty(); };
+    const onKey = e => {
+      if (!alive(w) || WM.active() !== w || e.target.closest('input, textarea, select')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        root.querySelector(`[data-a="${e.key === 'ArrowLeft' ? 'prev' : 'next'}"]`).click();
+      }
+    };
+    document.addEventListener('fs-change', onFs);
+    window.addEventListener('keydown', onKey);
+    root.querySelector('.ph-stage').addEventListener('dblclick', () => {
+      if (!empty && !slideBtn.disabled) slideBtn.click();
+    });
+    const oldClose = w.onClose;
+    w.onClose = () => {
+      clearTimeout(emptyTimer);
+      document.removeEventListener('fs-change', onFs);
+      window.removeEventListener('keydown', onKey);
+      if (oldClose) oldClose();
+    };
+    if (empty) syncEmpty();
+    return w;
+  }
+
+  function enhanceWeather(opts, baseCreate) {
+    const w = baseCreate(opts), box = w.contentEl.querySelector('.wx');
+    let unit = session.get('weather-unit', 'C');
+    const conv = c => unit === 'C' ? Math.round(c) : Math.round(c * 9 / 5 + 32);
+    const apply = () => {
+      let unitBtn = box.querySelector('[data-unit]');
+      if (!unitBtn) {
+        unitBtn = document.createElement('button');
+        unitBtn.className = 'wx-chip wx-unit';
+        unitBtn.dataset.unit = '1';
+        box.querySelector('.wx-cities').appendChild(unitBtn);
+      }
+      unitBtn.textContent = `°${unit}`;
+      unitBtn.setAttribute('aria-label', `温度单位：°${unit}，点击切换`);
+      unitBtn.title = '切换摄氏 / 华氏';
+      box.querySelectorAll('.wx-chip[data-i]').forEach(b => b.setAttribute('aria-pressed', String(b.classList.contains('sel'))));
+      box.querySelectorAll('.wx-temp, .wx-hour .t, .wx-day > span:nth-child(3), .wx-day > span:nth-child(5)').forEach(el => {
+        if (!el.dataset.c) el.dataset.c = (el.textContent.match(/-?\d+(?:\.\d+)?/) || ['0'])[0];
+        el.textContent = `${conv(+el.dataset.c)}°`;
+        if (el.classList.contains('wx-temp')) el.textContent += unit;
+      });
+      const hiLo = box.querySelector('.wx-kv > div:first-child b');
+      if (hiLo) {
+        if (!hiLo.dataset.c) hiLo.dataset.c = JSON.stringify((hiLo.textContent.match(/-?\d+(?:\.\d+)?/g) || []).map(Number).slice(0, 2));
+        const vals = JSON.parse(hiLo.dataset.c);
+        if (vals.length === 2) hiLo.textContent = `${conv(vals[0])}° / ${conv(vals[1])}°`;
+      }
+    };
+    box.addEventListener('click', e => {
+      if (e.target.closest('[data-unit]')) {
+        unit = unit === 'C' ? 'F' : 'C';
+        session.set('weather-unit', unit);
+      }
+      if (e.target.closest('[data-unit], [data-i]')) apply();
+    });
+    apply();
+    return w;
+  }
+
+  /* ==========================================================================
      注册
      ========================================================================== */
   window.Apps = window.Apps || {};
+  const photosApp = window.Apps.photos, weatherApp = window.Apps.weather;
   Object.assign(window.Apps, {
+    photos: photosApp ? { ...photosApp, create(opts) { return enhancePhotos(opts, photosApp.create); } } : undefined,
+    weather: weatherApp ? { ...weatherApp, create(opts) { return enhanceWeather(opts, weatherApp.create); } } : undefined,
     video: { create: createVideo, single: true },
     map: { create: createMap, single: true },
     code: { create: createCode, single: true },

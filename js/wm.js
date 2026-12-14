@@ -36,6 +36,9 @@
     const s = w.el.style;
     s.left = w.rect.x + 'px'; s.top = w.rect.y + 'px';
     s.width = w.rect.width + 'px'; s.height = w.rect.height + 'px';
+    // 组件按窗口实际宽度响应；手机上的窄窗口和桌面上的手动缩窄都适用。
+    w.el.classList.toggle('w-narrow', w.rect.width <= 620);
+    w.el.classList.toggle('w-xnarrow', w.rect.width <= 460);
   }
 
   function create(o) {
@@ -43,6 +46,7 @@
     const el = document.createElement('div');
     el.className = 'win';
     el.dataset.id = id;
+    el.dataset.appId = o.appId;
     const w = {
       id, appId: o.appId, title: o.title || '', icon: o.icon || 'folder',
       el, minimized: false, maximized: false, snapped: null,
@@ -204,8 +208,9 @@
     emit();
   }
 
-  function close(w) {
+  function close(w, force) {
     if (!wins.has(w.id)) return;
+    if (!force && typeof w.beforeClose === 'function' && w.beforeClose() === false) return;
     wins.delete(w.id);
     w.el.classList.add('closing');
     setTimeout(() => { w.el.remove(); if (w.onClose) w.onClose(w); }, 140);
