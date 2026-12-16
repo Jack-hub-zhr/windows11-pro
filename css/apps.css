@@ -2,6 +2,31 @@
    应用内部界面（深色）
    ========================================================================== */
 
+/* ---------- 应用内部的玻璃层级：侧栏/标题略透，阅读与编辑区保持清晰 ---------- */
+.ex-side, .set-nav, .store-side, .xb-side, .tm-side, .mail-side, .ml-side,
+.cal2-side, .notes-list, .mu-side, .pa-side, .ph-side, .td-side, .ch-side {
+  background: rgba(255, 255, 255, .026);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+}
+.ex-cmd, .ex-nav, .store-head, .set-head, .mail-toolbar, .ml-acts,
+.cal2-head, .vd-bar, .mu-bar, .ph-bar, .nt-bar, .cd-toolbar {
+  background: rgba(28, 32, 38, .5);
+  border-color: var(--divider);
+}
+.set-card, .store-card, .xb-card, .nc-card, .cal-event, .mail-item,
+.td-item, .note-card, .mu-card, .pa-card {
+  border-color: rgba(255, 255, 255, .065);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .win, .flyout, .ctx, .toast, .shell-dialog, .ex-side, .set-nav, .store-side,
+  .xb-side, .tm-side, .mail-side, .ml-side, .cal2-side, .notes-list, .mu-side {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #24282e !important;
+  }
+}
+
 /* ---------- 标签页标题栏（文件资源管理器 / 终端 / 浏览器） ---------- */
 .win-titlebar.tabbed { height: 40px; padding-left: 8px; align-items: flex-end; }
 .win-titlebar.tabbed .win-caption { align-self: flex-start; }
@@ -286,6 +311,15 @@
 .set-row .ctl { flex: none; display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 14px; }
 .set-row .ctl svg { width: 12px; height: 12px; }
 /* 窗口级紧凑布局：使用 .w-narrow / .w-xnarrow，而不是设备宽度。 */
+.win.w-narrow .win-titlebar.tabbed { height: 48px; padding-left: 6px; padding-right: 138px; align-items: stretch; }
+.win.w-narrow .win-titlebar.tabbed .win-caption { align-self: stretch; }
+.win.w-narrow .win-tabs { height: 48px; padding-bottom: 5px; gap: 0; overflow-x: auto; scrollbar-width: none; }
+.win.w-narrow .win-tabs::-webkit-scrollbar { display: none; }
+.win.w-narrow .wtab { min-width: 88px; max-width: 150px; height: 38px; min-height: 38px; }
+.win.w-narrow .wtab-new { width: 38px; height: 38px; min-height: 38px; margin: 0 0 0 2px; align-self: flex-end; }
+.win.w-narrow .set-nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.win.w-narrow .set-nav::-webkit-scrollbar { display: none; }
+.win.w-narrow .set-nav-item { width: max-content; flex: none; white-space: nowrap; }
 .win.w-narrow .ex-side { width: 148px; }
 .win.w-narrow .ex-search { width: 132px; }
 .win.w-narrow .ex-cmd { overflow-x: auto; scrollbar-width: none; }
@@ -303,8 +337,13 @@
 .win.w-narrow .mu-track { grid-template-columns: 24px minmax(0, 1fr) 40px; gap: 8px; }
 .win.w-narrow .mu-track > span:not(.n):not(.d) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .win.w-narrow .mu-track .al, .win.w-narrow .mu-track .d { display: none; }
-.win.w-narrow .mu-bar { gap: 7px; padding: 0 10px; }
+.win.w-narrow .mu-bar { gap: 7px; padding: 0 10px; flex-wrap: wrap; height: auto; min-height: 64px; padding-top: 7px; padding-bottom: 7px; }
+.win.w-narrow .mu-seek { order: 5; flex: 1 0 100%; max-width: none; }
 .win.w-narrow .mu-seek .tm-duration, .win.w-narrow .mu-seek > span:last-child { display: none; }
+.win.w-narrow .mu-bar > .icon-btn[data-a="vol"], .win.w-narrow .mu-bar .mu-vol,
+.win.w-narrow .mu-bar input[type="range"][aria-label="音量"] { display: none; }
+.win.w-narrow .mu-bar .sp { display: none; }
+.win.w-narrow .mu-ctl { margin-right: auto; }
 .win.w-narrow .ch-list { width: 190px; }
 .win.w-narrow .cal2-side { width: 240px; }
 .win.w-narrow .ml-side { width: 148px; }
@@ -323,9 +362,14 @@
 .win.w-xnarrow .ex-search { width: 92px; padding: 0 6px; }
 .win.w-xnarrow .ex-search svg { display: none; }
 .win.w-xnarrow .ex-side .nm { font-size: 12px; }
-.win.w-xnarrow .app-side { width: 118px; padding: 5px; }
-.win.w-xnarrow .app-nav-item { gap: 7px; padding: 0 7px; font-size: 12px; }
-.win.w-xnarrow .app-nav-item .cnt { display: none; }
+.win.w-xnarrow .app { flex-direction: column; }
+.win.w-xnarrow .app-side { width: auto; flex: none; display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 6px 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .app-side::-webkit-scrollbar { display: none; }
+.win.w-xnarrow .app-side .app-nav-item { width: auto; flex: none; min-height: 40px; white-space: nowrap; }
+.win.w-xnarrow .app-side .app-nav-item.sel::before { left: 10px; right: 10px; top: auto; bottom: 1px; width: auto; height: 2px; }
+.win.w-xnarrow .app-side .xb-me, .win.w-xnarrow .app-side .td-me { display: none; }
+.win.w-xnarrow .app-nav-item { gap: 7px; padding: 0 10px; font-size: 12px; }
+.win.w-xnarrow .app-nav-item .cnt { display: inline; margin-left: 3px; }
 .win.w-xnarrow .td-add { margin-left: 10px; margin-right: 10px; gap: 6px; }
 .win.w-xnarrow .td-add .textbox { flex-basis: 100%; }
 .win.w-xnarrow .td-add [data-add] { width: 100%; }
@@ -340,10 +384,18 @@
 .win.w-xnarrow .cal2-day { padding: 3px; }
 .win.w-xnarrow .cal2-day .n { width: 20px; height: 20px; }
 .win.w-xnarrow .cal2-ev { display: none; }
-.win.w-xnarrow .cal2-side { width: auto; border-left: 0; border-top: 1px solid var(--divider); }
-.win.w-xnarrow .ml-side { width: 112px; }
-.win.w-xnarrow .ml-list { width: 170px; }
+.win.w-xnarrow .cal2-side { width: auto; max-height: 300px; border-left: 0; border-top: 1px solid var(--divider); }
+.win.w-xnarrow .ml { flex-direction: column; overflow: hidden; }
+.win.w-xnarrow .ml-side { width: auto; flex: none; display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .ml-side::-webkit-scrollbar { display: none; }
+.win.w-xnarrow .ml-side [data-compose] { margin: 0 4px 0 0 !important; flex: none; }
+.win.w-xnarrow .ml-side .app-nav-item { width: auto; flex: none; min-height: 40px; padding: 0 10px; gap: 6px; }
+.win.w-xnarrow .ml-side .app-nav-item .cnt { margin-left: 2px; }
+.win.w-xnarrow .ml-list { width: auto; flex: 0 1 210px; min-height: 96px; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .ml-read { flex: 1 1 auto; min-height: 220px; overflow: hidden; }
 .win.w-xnarrow .ml-head, .win.w-xnarrow .ml-body { padding-left: 12px; padding-right: 12px; }
+.win.w-xnarrow .ml-acts { flex-wrap: wrap; }
+.win.w-xnarrow .ml-acts .btn { flex: 1 1 auto; padding: 0 8px; }
 .win.w-xnarrow .edge-bar { gap: 1px; padding: 0 4px; }
 .win.w-xnarrow .edge-bar [data-a="fwd"], .win.w-xnarrow .edge-bar [data-a="home"] { display: none; }
 .win.w-xnarrow .edge-bar .icon-btn { width: 36px; }
@@ -351,6 +403,18 @@
 .win.w-xnarrow .wx-now svg { width: 64px; height: 64px; }
 .win.w-xnarrow .wx-temp { font-size: 48px; }
 .win.w-xnarrow .wx-day { grid-template-columns: 54px 26px 34px 1fr 38px; gap: 6px; }
+/* 窄窗口音乐控制：时间与进度独占第二行，避免和播放按钮互相挤压。 */
+.win.w-xnarrow .mu-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 10px; padding: 8px 12px; }
+.win.w-xnarrow .mu-ctl { grid-column: 1; grid-row: 1; }
+.win.w-xnarrow .mu-bar > .cur { grid-column: 2; grid-row: 1; min-width: 0 !important; text-align: right; }
+.win.w-xnarrow .mu-bar > .dur { grid-column: 3; grid-row: 1; min-width: 0 !important; }
+.win.w-xnarrow .mu-bar > [data-seek] { grid-column: 1 / -1; grid-row: 2; width: 100% !important; max-width: none !important; margin: 0; }
+.win.w-xnarrow .mu-bar > .sp, .win.w-xnarrow .mu-bar > svg,
+.win.w-xnarrow .mu-bar > [data-vol] { display: none; }
+.win.w-xnarrow .ck-main { justify-content: flex-start; gap: 12px; padding-top: 24px; }
+.win.w-xnarrow .ck-ring { width: 196px; height: 196px; }
+.win.w-xnarrow .ck-ring .val { font-size: 38px; line-height: 44px; }
+.win.w-xnarrow .ck-ring > div { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 
 @media (max-width: 600px) {
   .set { flex-direction: column; }
@@ -772,6 +836,9 @@ body.no-transparency .win, body.no-transparency .taskbar, body.no-transparency .
 .mu-cover { width: 180px; height: 180px; border-radius: var(--radius-window); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
 .mu-bar { height: 64px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-top: 1px solid var(--divider); background: rgba(0, 0, 0, .2); }
 .mu-bar .sp { flex: 1; }
+.mu-bar > svg, .vd-bar > svg { width: 18px; height: 18px; flex: none; color: var(--text-secondary); }
+.mu-bar input[type="range"] { min-width: 0; }
+.mu-bar input[aria-label="音量"] { width: 96px; flex: 0 1 96px; }
 .mu-ctl { display: flex; align-items: center; gap: 4px; }
 .mu-play { width: 40px; height: 40px; border-radius: 50%; background: var(--accent-fill-default); color: var(--text-on-accent); display: grid; place-items: center; flex: none; }
 .mu-play svg { width: 16px; height: 16px; }

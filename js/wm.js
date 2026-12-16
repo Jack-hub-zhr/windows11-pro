@@ -79,6 +79,8 @@
       else w.contentEl.appendChild(o.content);
     }
     if (o.onMount) o.onMount(w, w.contentEl);
+    // 打开动画结束后释放 transform，否则 fill-mode: both 会覆盖最小化状态。
+    w.readyTimer = setTimeout(() => el.classList.add('is-ready'), 340);
     focus(w);
     emit();
     return w;
@@ -178,7 +180,23 @@
     emit();
   }
 
+  function dockMetric(w) {
+    const dock = document.getElementById('dock');
+    const item = document.querySelector(`#dock-items [data-app="${CSS.escape(w.appId)}"]`);
+    const wr = w.el.getBoundingClientRect(), dr = dock?.getBoundingClientRect();
+    const ir = item?.getBoundingClientRect();
+    const targetX = ir ? ir.left + ir.width / 2 : innerWidth / 2;
+    w.el.style.setProperty('--dock-origin-x', `${((targetX - wr.left) / Math.max(1, wr.width)) * 100}%`);
+    w.el.style.setProperty('--min-y', `${Math.max(46, (dr ? dr.top : innerHeight - 48) - wr.top + 18)}px`);
+  }
+
   function minimize(w) {
+    if (w.minimized) return;
+    clearTimeout(w.readyTimer);
+    clearTimeout(w.restoreTimer);
+    w.el.classList.remove('restoring');
+    w.el.classList.add('is-ready');
+    dockMetric(w);
     w.minimized = true;
     w.el.classList.add('min');
     if (active === w) active = null;
@@ -187,13 +205,23 @@
   }
 
   function restore(w) {
+    if (!w.minimized) { focus(w); return; }
+    // 沿用最小化前测得的图标位置；此时窗口仍带缩放/位移动画，重新测量会偏移。
     w.minimized = false;
     w.el.classList.remove('min');
+    w.el.classList.remove('restoring');
+    void w.el.offsetWidth;
+    w.el.classList.add('restoring');
+    clearTimeout(w.restoreTimer);
+    w.restoreTimer = setTimeout(() => w.el.classList.remove('restoring'), 340);
+    focus(w);
     emit();
   }
 
   function toggleMax(w) {
     const a = workArea();
+    clearTimeout(w.restoreTimer);
+    w.el.classList.remove('restoring');
     if (!w.maximized) {
       w.restoreRect = { ...w.rect };
       w.maximized = true; w.snapped = null;
@@ -213,7 +241,7 @@
     if (!force && typeof w.beforeClose === 'function' && w.beforeClose() === false) return;
     wins.delete(w.id);
     w.el.classList.add('closing');
-    setTimeout(() => { w.el.remove(); if (w.onClose) w.onClose(w); }, 140);
+    setTimeout(() => { w.el.remove(); if (w.onClose) w.onClose(w); }, 210);
     if (active === w) {
       active = null;
       const next = [...wins.values()].filter(x => !x.minimized).sort((a, b) => (+b.el.style.zIndex) - (+a.el.style.zIndex))[0];
@@ -235,6 +263,7 @@
     let moved = false;
     const wasMax = w.maximized || w.snapped;
 
+    w.el.classList.add('dragging');
     const onMove = ev => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
       if (!moved && Math.hypot(dx, dy) < 4) return;
@@ -271,6 +300,7 @@
     const onUp = () => {
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
+      w.el.classList.remove('dragging');
       preview().classList.remove('show');
       if (pendingSnap) {
         applySnap(w, pendingSnap);
@@ -304,6 +334,7 @@
     if (w.maximized) return;
     const sx = e.clientX, sy = e.clientY, r0 = { ...w.rect };
     const a = workArea();
+    w.el.classList.add('resizing');
     const onMove = ev => {
       let dx = ev.clientX - sx, dy = ev.clientY - sy;
       let { x, y, width, height } = r0;
@@ -317,6 +348,7 @@
     const onUp = () => {
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
+      w.el.classList.remove('resizing');
       w.snapped = null;
       emit();
     };
@@ -433,7 +465,7 @@
     get: id => wins.get(id),
     byEl: el => [...wins.values()].find(w => w.el === el) || null,
     active: () => active,
-    onChange: f => subs.push(f),
+    onChange: f => { subs.push(f); return () => { const i = subs.indexOf(f); if (i >= 0) subs.splice(i, 1); }; },
     toggleByApp(appId) {
       const list = [...wins.values()].filter(w => w.appId === appId);
       if (!list.length) return false;

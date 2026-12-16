@@ -285,9 +285,9 @@
             </div>
             <div class="vd-ctl">
               <button class="icon-btn" data-a="prev" data-tip="上一部">${Icon.glyph('skip-prev')}</button>
-              <button class="btn vd-mini" data-a="back">${Icon.glyph('reply')}后退 10 秒</button>
+              <button class="btn vd-mini" data-a="back" aria-label="后退 10 秒">${Icon.glyph('reply')}后退 10 秒</button>
               <button class="vd-play" data-a="play" data-tip="播放">${Icon.glyph('play')}</button>
-              <button class="btn vd-mini" data-a="fwd">前进 10 秒${Icon.glyph('forward')}</button>
+              <button class="btn vd-mini" data-a="fwd" aria-label="前进 10 秒">前进 10 秒${Icon.glyph('forward')}</button>
               <button class="icon-btn" data-a="next" data-tip="下一部">${Icon.glyph('skip-next')}</button>
               <span class="vd-sp"></span>
               <button class="icon-btn" data-a="mute" data-tip="静音">${Icon.glyph('volume')}</button>
@@ -1626,7 +1626,7 @@ console.log('formatTime(125) =', formatTime(125));
   };
 
   function createMinecraft() {
-    const cfg = { ver: MC_VERSIONS[0].v, dist: 8, diff: '普通', mode: '生存', seed: '2026' };
+    const cfg = { ver: MC_VERSIONS[0].v, dist: 5, diff: '普通', mode: '生存', seed: String(Math.floor(Math.random() * 900000000) + 100000000) };
     return WM.create({
       appId: 'minecraft', title: 'Minecraft 启动器', icon: 'gamepad', width: 920, height: 600, minWidth: 640, minHeight: 430,
       content: `<div class="mc">
@@ -1648,7 +1648,7 @@ console.log('formatTime(125) =', formatTime(125));
             <div class="mc-row"><div class="tx"><div class="t">游戏模式</div><div class="s">生存模式受重力影响，创造模式可以自由飞行</div></div>
               <div class="ctl mc-seg" data-k="mode"><button data-v="生存">生存</button><button data-v="创造">创造</button></div></div>
             <div class="mc-row"><div class="tx"><div class="t">世界种子</div><div class="s">相同的种子会生成相同的地形</div></div>
-              <div class="ctl"><div class="textbox mc-seed"><input value="2026" spellcheck="false"></div></div></div>
+              <div class="ctl"><div class="textbox mc-seed"><input value="${cfg.seed}" spellcheck="false" aria-label="世界种子"></div></div></div>
           </div>
         </div>
       </div>`,
@@ -1679,6 +1679,195 @@ console.log('formatTime(125) =', formatTime(125));
   }
 
   function openMinecraftGame(cfg) {
+    if (!window.Minecraft3D || !window.THREE) return openMinecraft2DGame(cfg);
+    let game = null, disposed = false, resetArmed = false, resetTimer = 0, lastHud = 0;
+    const hot = Minecraft3D.HOT.map(id => ({ id }));
+    const w = WM.create({
+      appId: 'minecraft-game', title: 'Minecraft 3D · 无限世界', icon: 'gamepad', width: 1180, height: 760, minWidth: 480, minHeight: 360,
+      content: `<div class="mc-game mc3d-game">
+        <div class="mc3d-stage">
+          <div class="mc3d-loading">正在生成无限世界的第一片地形…</div>
+          <div class="mc3d-hud">
+            <div class="mc3d-hud-l"><span class="mc3d-pos">正在生成地形</span><span class="mc3d-fps"></span></div>
+            <div class="mc3d-hud-r">
+              <button class="btn" data-a="daynight">${Icon.glyph('moon')}<span>夜晚</span></button>
+              <button class="btn" data-a="save">${Icon.glyph('save')}<span>保存</span></button>
+              <button class="btn" data-a="pause">${Icon.glyph('pause')}<span>暂停</span></button>
+              <button class="btn" data-a="reset">${Icon.glyph('refresh')}<span>重置</span></button>
+            </div>
+          </div>
+          <div class="mc3d-cross" aria-hidden="true"></div>
+          <div class="mc3d-target"></div>
+          <div class="mc-note"></div>
+          <div class="mc3d-help">WASD 移动 · 空格跳跃 · 鼠标左键挖掘 / 右键放置 · 滚轮或 1–8 切换 · Esc 暂停${cfg.mode === '创造' ? ' · F 飞行' : ''}</div>
+          <div class="mc3d-touch">
+            <div class="mc3d-stick" aria-label="移动摇杆"><div class="mc3d-knob"></div></div>
+            <div class="mc3d-actions">
+              <button data-touch="break" aria-label="挖掘方块">⛏</button>
+              <button data-touch="place" aria-label="放置方块">▣</button>
+              <button data-touch="jump" class="jump" aria-label="跳跃">↑</button>
+              ${cfg.mode === '创造' ? '<button data-touch="down" aria-label="向下飞">↓</button>' : ''}
+            </div>
+          </div>
+          <div class="mc-pause mc3d-pause">
+            <div class="mc-pause-card">
+              <div class="mc-pause-t">进入 3D 世界</div>
+              <div class="mc-pause-s">无限随机地形 · 河流、雪山、森林与矿藏<br>相同种子会生成相同世界；你的修改会自动保存</div>
+              <button class="btn accent" data-a="resume">${Icon.glyph('play')}<span>进入世界</span></button>
+              <button class="btn mc3d-fallback" hidden>使用兼容 2D 模式</button>
+            </div>
+          </div>
+        </div>
+        <div class="mc-hot mc3d-hot">${hot.map((b, i) => {
+          const t = Minecraft3D.TYPES[b.id];
+          const color = ['#63a843', '#865a3b', '#7d838b', '#6b4a2b', '#33763a', '#a95343', '#a8dce8', '#d8c58b'][i];
+          return `<button class="mc-slot ${i === 0 ? 'sel' : ''}" data-i="${i}" aria-label="${t.name}">
+            <span class="mc-sw" style="background:${color}"></span><span class="mc-nm">${t.name}</span><span class="mc-ct"></span><span class="mc-key">${i + 1}</span>
+          </button>`;
+        }).join('')}</div>
+      </div>`,
+      onMount(w, root) {
+        const q = s => root.querySelector(s);
+        const stage = q('.mc3d-stage'), pauseEl = q('.mc3d-pause'), loading = q('.mc3d-loading');
+        const noteEl = q('.mc-note'), posEl = q('.mc3d-pos'), fpsEl = q('.mc3d-fps');
+        let noteTimer = 0;
+        const note = text => {
+          noteEl.textContent = text; noteEl.classList.add('show');
+          clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('show'), 1900);
+        };
+        const syncHot = () => {
+          if (!game) return;
+          root.querySelectorAll('.mc-slot').forEach((b, i) => {
+            const item = game.inventory[i];
+            b.classList.toggle('sel', i === game.slot);
+            const ct = b.querySelector('.mc-ct');
+            const value = item.count === Infinity ? '∞' : item.count;
+            if (ct.textContent !== String(value)) ct.textContent = value;
+          });
+        };
+        const syncPause = paused => {
+          pauseEl.hidden = !paused;
+          const b = q('[data-a="pause"] span');
+          if (b) b.textContent = paused ? '继续' : '暂停';
+        };
+        const frameHud = () => {
+          const now = performance.now();
+          if (now - lastHud < 180 || !game) return;
+          lastHud = now;
+          const p = game.player;
+          posEl.textContent = `XYZ ${Math.floor(p.x)} / ${Math.floor(p.y)} / ${Math.floor(p.z)} · ${game.world.chunks.size} 区块`;
+          fpsEl.textContent = `${game.fps} FPS · ${cfg.mode} · ${game.creative && p.flying ? '飞行' : '步行'}`;
+        };
+        const pauseFromWM = () => {
+          if (!game || disposed) return;
+          if (w.minimized || WM.active() !== w) {
+            if (!game.paused) game.setPaused(true);
+          }
+        };
+        const unsubWM = WM.onChange(pauseFromWM);
+        const bindTouch = api => {
+          const stick = q('.mc3d-stick'), knob = q('.mc3d-knob');
+          let stickId = null;
+          const moveStick = e => {
+            const r = stick.getBoundingClientRect();
+            let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+            const len = Math.hypot(dx, dy), max = r.width * .34;
+            if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+            knob.style.transform = `translate(${dx}px,${dy}px)`;
+            api.move(dx / max, dy / max);
+          };
+          stick.addEventListener('pointerdown', e => {
+            e.preventDefault(); e.stopPropagation(); stickId = e.pointerId; stick.setPointerCapture?.(e.pointerId); moveStick(e);
+          });
+          stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
+          const end = e => {
+            if (e.pointerId !== stickId) return;
+            stickId = null; knob.style.transform = ''; api.move(0, 0);
+          };
+          stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
+          root.querySelectorAll('[data-touch]').forEach(b => {
+            const type = b.dataset.touch;
+            b.addEventListener('pointerdown', e => {
+              e.preventDefault(); e.stopPropagation(); b.setPointerCapture?.(e.pointerId);
+              if (type === 'break') api.break();
+              else if (type === 'place') api.place();
+              else if (type === 'jump') api.jump(true);
+              else if (type === 'down') api.down(true);
+              b.classList.add('down');
+            });
+            const up = () => {
+              b.classList.remove('down');
+              if (type === 'jump') api.jump(false);
+              if (type === 'down') api.down(false);
+            };
+            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+          });
+        };
+        const boot = () => {
+          if (disposed) return;
+          try {
+            game = new Minecraft3D.Game(stage, {
+              ...cfg,
+              isActive: () => alive(w) && !w.minimized && WM.active() === w,
+              onChange: syncHot,
+              onFrame: frameHud,
+              onNote: note,
+              onPause: syncPause,
+              onFocus: () => WM.focus(w),
+              bindTouch,
+              onAchievement: kind => {
+                if (kind === 'place') unlockAchievement('a4');
+                if (kind === 'break' && game.broken >= 20) unlockAchievement('a5');
+                if (kind === 'night') unlockAchievement('a6');
+              }
+            });
+            w.meta.mc3d = game;
+            loading.hidden = true;
+            syncHot(); syncPause(true);
+            if (matchMedia('(pointer: coarse)').matches) q('.mc3d-help').textContent = '左侧摇杆移动 · 右侧滑动视角 · 点按场景挖掘 · ▣ 放置方块 · ↑ 跳跃';
+          } catch (err) {
+            loading.textContent = '3D 渲染初始化失败，可切换到兼容 2D 模式。';
+            q('.mc3d-fallback').hidden = false;
+            console.error('Minecraft 3D init failed', err);
+          }
+        };
+        setTimeout(boot, 40);
+        q('.mc-hot').addEventListener('click', e => {
+          const b = e.target.closest('.mc-slot'); if (b && game) game.selectSlot(+b.dataset.i);
+        });
+        q('.mc3d-hud-r').addEventListener('click', e => {
+          const b = e.target.closest('[data-a]'); if (!b || !game) return;
+          const a = b.dataset.a;
+          if (a === 'pause') game.setPaused(!game.paused);
+          else if (a === 'resume') game.start();
+          else if (a === 'daynight') { game.toggleNight(); note(game.nightTarget ? '夜幕降临' : '天亮了'); }
+          else if (a === 'save') { game.save(); note(game.saveError ? '浏览器存储不可用，本次修改仅在当前页面保留' : '世界与玩家位置已保存'); }
+          else if (a === 'reset') {
+            if (!resetArmed) {
+              resetArmed = true; b.querySelector('span').textContent = '确认重置';
+              clearTimeout(resetTimer); resetTimer = setTimeout(() => { resetArmed = false; b.querySelector('span').textContent = '重置'; }, 3500);
+              note('再次点击“确认重置”将清除本种子的本地修改');
+            } else {
+              resetArmed = false; game.resetWorld(); syncHot(); note('世界已重置');
+            }
+          }
+        });
+        pauseEl.addEventListener('click', e => {
+          if (e.target.closest('[data-a="resume"]') && game) game.start();
+        });
+        q('.mc3d-fallback').addEventListener('click', () => {
+          WM.close(w, true); openMinecraft2DGame(cfg);
+        });
+        w.onClose = () => {
+          disposed = true; clearTimeout(noteTimer); clearTimeout(resetTimer); unsubWM();
+          if (game) game.close();
+        };
+      }
+    });
+    return w;
+  }
+
+  function openMinecraft2DGame(cfg) {
     const TS = 26, WW = 180, HH = 54;
     let tiles = new Uint8Array(WW * HH);
     const at = (x, y) => (x < 0 || y < 0 || x >= WW || y >= HH ? 9 : tiles[y * WW + x]);

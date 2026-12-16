@@ -164,6 +164,87 @@
 .mp-scale i { display: block; height: 5px; border: 1px solid rgba(255, 255, 255, .82); border-top: 0; }
 
 /* 窄窗口：地图保留可用画布，路线区改为底部抽屉式面板。 */
+.win.w-xnarrow .vd { flex-direction: column; overflow-y: auto; }
+.win.w-xnarrow .vd-lib { width: auto; flex: none; max-height: 164px; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .vd-stage { flex: 1 0 auto; min-height: 390px; }
+.win.w-xnarrow .vd-view { min-height: 200px; }
+.win.w-xnarrow .vd-ctl { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 4px; padding: 0; }
+.win.w-xnarrow .vd-ctl > * { min-width: 0; margin: 0; }
+.win.w-xnarrow .vd-ctl > .icon-btn, .win.w-xnarrow .vd-mini { width: 40px; justify-self: center; }
+.win.w-xnarrow .vd-ctl [data-a="prev"] { grid-column: 1; grid-row: 1; }
+.win.w-xnarrow .vd-ctl [data-a="back"] { grid-column: 2; grid-row: 1; }
+.win.w-xnarrow .vd-ctl [data-a="play"] { grid-column: 3; grid-row: 1; justify-self: center; }
+.win.w-xnarrow .vd-ctl [data-a="fwd"] { grid-column: 4; grid-row: 1; }
+.win.w-xnarrow .vd-ctl [data-a="next"] { grid-column: 5; grid-row: 1; }
+.win.w-xnarrow .vd-ctl [data-a="mute"] { grid-column: 6; grid-row: 1; }
+.win.w-xnarrow .vd-mini { padding: 0; font-size: 0; gap: 0; }
+.win.w-xnarrow .vd-mini svg { width: 18px; height: 18px; }
+.win.w-xnarrow .vd-sp { display: none; }
+.win.w-xnarrow .vd-speed { grid-column: 1 / span 4; grid-row: 2; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; }
+.win.w-xnarrow .vd-speed button { height: 36px; padding: 0 2px; }
+.win.w-xnarrow .vd-ctl [data-a="sub"] { grid-column: 5; grid-row: 2; }
+.win.w-xnarrow .vd-ctl [data-a="fs"] { grid-column: 6; grid-row: 2; }
+.win.w-xnarrow .vd-meta { padding: 10px 12px; }
+.win.w-xnarrow .cd { flex-direction: column; }
+.win.w-xnarrow .cd-side { width: auto; max-height: 116px; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .cd-side-h { height: 30px; }
+.win.w-xnarrow .cd-tree { display: flex; gap: 2px; overflow-x: auto; overflow-y: hidden; padding: 0 8px 6px; scrollbar-width: none; }
+.win.w-xnarrow .cd-node { width: auto; flex: none; height: 34px; white-space: nowrap; }
+.win.w-xnarrow .cd-node.file { padding-left: 8px; }
+.win.w-xnarrow .cd-toolbar { gap: 5px; padding: 0 8px; }
+.win.w-xnarrow .cd-file { display: none; }
+.win.w-xnarrow .cd-out { height: 128px; }
+.win.w-xnarrow .xb-card { flex-wrap: wrap; gap: 10px; padding: 12px; }
+.win.w-xnarrow .xb-ic svg { width: 40px; height: 40px; }
+.win.w-xnarrow .xb-tx { flex: 1 1 180px; }
+.win.w-xnarrow .xb-m { flex-wrap: wrap; }
+.win.w-xnarrow .xb-last { white-space: normal; }
+.win.w-xnarrow .xb-play { margin-left: auto; }
+.win.w-xnarrow .xb-fr { flex-direction: column; }
+.win.w-xnarrow .xb-flist { width: auto; max-height: 130px; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .mc { flex-direction: column; overflow-y: auto; }
+.win.w-xnarrow .mc-side { width: auto; max-height: 112px; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .mc-vers { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, .82fr); gap: 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.win.w-xnarrow .mc-vers::-webkit-scrollbar { display: none; }
+.win.w-xnarrow .mc-ver { min-height: 62px; }
+.win.w-xnarrow .mc-ver .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win.w-xnarrow .mc-main { overflow: visible; }
+.win.w-xnarrow .mc-hero { padding: 20px 18px 18px; }
+.win.w-xnarrow .mc-logo { font-size: 27px; }
+.win.w-xnarrow .mc-row { flex-wrap: wrap; gap: 8px; padding: 10px 4px; }
+.win.w-xnarrow .mc-row .ctl { flex: 1 1 100%; }
+.win.w-xnarrow .mc-row .ctl .textbox, .win.w-xnarrow .mc-row .ctl select, .win.w-xnarrow .mc-row .ctl input[type="range"] { width: 100%; max-width: none; }
+.win.w-xnarrow .mc-launch { width: 100%; justify-content: center; }
+.win.w-xnarrow .mu-body { flex-direction: column; overflow-y: auto; }
+.win.w-xnarrow .mu-side { width: auto; flex: none; max-height: 132px; border-right: 0; border-bottom: 1px solid var(--divider); }
+.win.w-xnarrow .mu-list { flex: 1 0 auto; }
+.win.w-xnarrow .mu-now { display: none; }
+.win.w-xnarrow .mu-track { grid-template-columns: 24px minmax(80px,1fr) 28px 46px; gap: 7px; padding: 0 4px; }
+.win.w-xnarrow .mu-track .al { display: none; }
+.win.w-narrow .vd-ctl { flex-wrap: wrap; gap: 3px; }
+.win.w-narrow .vd-vol, .win.w-narrow .vd-volp { display: none; }
+.win.w-narrow .vd-bar { padding-left: 8px; padding-right: 8px; }
+.win.w-narrow .vd-speed button { padding: 0 6px; }
+.win.w-narrow .ph-bar, .win.w-narrow .nt-bar, .win.w-narrow .cd-toolbar,
+.win.w-narrow .pt-bar, .win.w-narrow .fz-bar, .win.w-narrow .tm-tabs { overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.win.w-narrow .ph-bar::-webkit-scrollbar, .win.w-narrow .nt-bar::-webkit-scrollbar,
+.win.w-narrow .cd-toolbar::-webkit-scrollbar, .win.w-narrow .pt-bar::-webkit-scrollbar,
+.win.w-narrow .fz-bar::-webkit-scrollbar, .win.w-narrow .tm-tabs::-webkit-scrollbar { display: none; }
+.win.w-narrow .ph-bar > *, .win.w-narrow .nt-bar > *, .win.w-narrow .cd-toolbar > *,
+.win.w-narrow .pt-bar > *, .win.w-narrow .fz-bar > * { flex: none; }
+.win.w-narrow .tm-sum, .win.w-narrow .tm-tabs .cd-sp { display: none; }
+.win.w-narrow .tm-body { overflow-x: auto; }
+.win.w-narrow .tm-head, .win.w-narrow .tm-row { min-width: 680px; }
+.win.w-narrow .pt-size { width: 86px; }
+.win.w-narrow .fz-bar { gap: 6px; padding: 0 8px; }
+.win.w-narrow .fz-hud { gap: 10px; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; }
+.win.w-narrow .fz-hud::-webkit-scrollbar { display: none; }
+.win.w-narrow .fz-bar > .btn { flex: none; padding: 0 9px; }
+.win.w-narrow .fz-pad { left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); gap: 7px; }
+.win.w-narrow .fz-pad .cd-sp { display: block; flex: 1 1 auto; }
+.win.w-narrow .fz-btn { width: 58px; padding: 0; justify-content: center; font-size: 0; gap: 0; }
+.win.w-narrow .fz-btn svg { width: 22px; height: 22px; }
+.win.w-narrow .fz-hud { gap: 10px; }
 .win.w-narrow .mp-side { width: 238px; }
 .win.w-narrow .mp-route { padding: 8px; }
 .win.w-narrow .mp-row { gap: 5px; }
@@ -419,6 +500,57 @@
 .mc-move[data-k="right"] { grid-column: 3; grid-row: 2; }
 .mc-move.down, .mc-move:active { background: var(--accent-fill-default); color: var(--text-on-accent); }
 @media (any-pointer: coarse) { .mc-pad { display: grid; } }
+
+/* ---------- Minecraft 3D：第一人称 HUD 与触控 ---------- */
+.mc3d-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #87bfe5; }
+.mc3d-stage > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; image-rendering: pixelated; }
+.mc3d-hud { position: absolute; z-index: 3; left: 10px; right: 10px; top: 10px; display: flex; align-items: flex-start; gap: 8px; pointer-events: none; }
+.mc3d-hud-l { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
+.mc3d-hud-l span { padding: 5px 9px; border-radius: 5px; background: rgba(5, 10, 14, .62); color: #fff; font: 12px/1.35 ui-monospace, Consolas, monospace; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.mc3d-hud-r { margin-left: auto; display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; pointer-events: auto; }
+.mc3d-hud-r .btn { min-height: 32px; height: 32px; padding: 0 10px; color: #fff; background: rgba(5, 10, 14, .62); border: 1px solid rgba(255,255,255,.16); font-size: 12px; backdrop-filter: blur(8px); }
+.mc3d-hud-r .btn:hover { background: rgba(30, 42, 48, .86); }
+.mc3d-cross { position: absolute; z-index: 2; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%,-50%); pointer-events: none; mix-blend-mode: difference; }
+.mc3d-cross::before, .mc3d-cross::after { content: ""; position: absolute; background: rgba(255,255,255,.9); box-shadow: 0 0 1px #000; }
+.mc3d-cross::before { left: 10px; top: 3px; width: 2px; height: 16px; }
+.mc3d-cross::after { left: 3px; top: 10px; width: 16px; height: 2px; }
+.mc3d-target { display: none; }
+.mc3d-help { position: absolute; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 30px); padding: 6px 11px; border-radius: 5px; background: rgba(5,10,14,.55); color: rgba(255,255,255,.9); font-size: 11px; line-height: 1.5; text-align: center; pointer-events: none; transition: opacity 1s; }
+.mc3d-loading { position: absolute; z-index: 6; inset: 0; display: grid; place-items: center; padding: 30px; background: #17232c; color: #e8f1f5; font-size: 14px; text-align: center; }
+.mc3d-loading[hidden] { display: none !important; }
+.mc3d-pause { z-index: 5; }
+.mc3d-pause .mc-pause-card { color: var(--text-primary); }
+.mc3d-pause .mc-pause-s { line-height: 1.8; }
+.mc3d-pause .btn { justify-content: center; }
+.mc3d-hot { z-index: 3; flex: none; gap: 5px; padding: 6px max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+.mc3d-hot .mc-slot { height: 48px; justify-content: center; gap: 6px; padding: 0 7px; }
+.mc3d-hot .mc-nm { font-size: 11px; }
+.mc3d-hot .mc-ct { min-width: 14px; text-align: right; font-weight: 600; color: #fff; }
+.mc3d-hot .mc-sw { width: 20px; height: 20px; border-radius: 2px; image-rendering: pixelated; }
+.mc3d-touch { display: none; position: absolute; z-index: 3; inset: 0; pointer-events: none; }
+.mc3d-stick { pointer-events: auto; position: absolute; left: 18px; bottom: 42px; width: 116px; height: 116px; border-radius: 50%; background: rgba(4,9,12,.28); border: 1px solid rgba(255,255,255,.22); box-shadow: inset 0 0 24px rgba(0,0,0,.18); touch-action: none; }
+.mc3d-knob { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px; border-radius: 50%; background: rgba(235,244,248,.42); border: 1px solid rgba(255,255,255,.55); box-shadow: 0 3px 10px rgba(0,0,0,.25); pointer-events: none; }
+.mc3d-actions { position: absolute; right: 16px; bottom: 34px; width: 150px; height: 142px; pointer-events: none; }
+.mc3d-actions button { pointer-events: auto; position: absolute; width: 54px; height: 54px; border-radius: 50%; color: #fff; font-size: 23px; line-height: 1; background: rgba(5,10,14,.48); border: 1px solid rgba(255,255,255,.28); box-shadow: 0 2px 8px rgba(0,0,0,.2); touch-action: none; }
+.mc3d-actions button:active, .mc3d-actions button.down { background: rgba(0,120,212,.72); transform: scale(.95); }
+.mc3d-actions [data-touch="break"] { right: 0; top: 38px; }
+.mc3d-actions [data-touch="place"] { right: 58px; top: 72px; font-size: 20px; }
+.mc3d-actions [data-touch="jump"] { right: 48px; top: 4px; }
+.mc3d-actions [data-touch="down"] { right: 2px; top: 96px; width: 44px; height: 44px; font-size: 19px; }
+.win.w-narrow .mc3d-hud-l span:nth-child(2) { display: none; }
+.win.w-narrow .mc3d-hud-r .btn { width: 34px; padding: 0; }
+.win.w-narrow .mc3d-hud-r .btn span { display: none; }
+.win.w-narrow .mc3d-help { display: none; }
+.win.w-narrow .mc3d-hot { gap: 2px; padding-left: 4px; padding-right: 4px; }
+.win.w-narrow .mc3d-hot .mc-slot { height: 46px; padding: 0; justify-content: center; }
+.win.w-narrow .mc3d-hot .mc-nm { display: none; }
+.win.w-narrow .mc3d-hot .mc-ct { position: absolute; right: 4px; bottom: 2px; font-size: 10px; }
+.win.w-narrow .mc3d-hot .mc-key { font-size: 8px; }
+@media (any-pointer: coarse) {
+  .mc3d-touch { display: block; }
+  .mc3d-help { display: none; }
+  .mc3d-hot .mc-slot { height: 48px; }
+}
 
 /* ==========================================================================
    Forza Horizon 5
