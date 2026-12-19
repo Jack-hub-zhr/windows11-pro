@@ -110,6 +110,13 @@
     'window-restore': '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M2.5 2.5V1.6a1.1 1.1 0 0 1 1.1-1.1h5.3a1.1 1.1 0 0 1 1.1 1.1v5.3a1.1 1.1 0 0 1-1.1 1.1H7.5"/><rect x=".5" y="2.5" width="7" height="7" rx="1.2"/></svg>',
     'window-close': '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 0l10 10M10 0 0 10"/></svg>',
     'window-menu': '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1"><path d="M0 5h10"/></svg>',
+    keyboard: S('<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M7 14h10"/>'),
+    shield: S('<path d="M12 3 4.8 5.8v5.4c0 4.4 3 8 7.2 9.4 4.2-1.4 7.2-5 7.2-9.4V5.8z"/><path d="m9.2 11.8 2.1 2.1 3.9-4"/>'),
+    palette: S('<path d="M12 3a9 9 0 1 0 0 18c1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H16a5 5 0 0 0 5-5c0-3.9-4-7-9-7z"/><circle cx="7.6" cy="11.2" r="1"/><circle cx="10.4" cy="7.6" r="1"/><circle cx="14.8" cy="8" r="1"/><circle cx="17.4" cy="11.4" r="1"/>'),
+    'map-pin': S('<path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>'),
+    activity: S('<path d="M3 12h4l2.6-6 4 12 2.6-6H21"/>'),
+    sparkles: S('<path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+    megaphone: S('<path d="M4 10v4a1 1 0 0 0 1 1h2l3 4V5L7 9H5a1 1 0 0 0-1 1z"/><path d="M13 8a5 5 0 0 1 0 8M16 5.5a9 9 0 0 1 0 13"/>'),
     windows: F('<rect x="2" y="2" width="9.4" height="9.4" rx=".6"/><rect x="12.6" y="2" width="9.4" height="9.4" rx=".6"/><rect x="2" y="12.6" width="9.4" height="9.4" rx=".6"/><rect x="12.6" y="12.6" width="9.4" height="9.4" rx=".6"/>')
   };
 

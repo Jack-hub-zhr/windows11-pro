@@ -407,10 +407,9 @@
 
   /* ---------------- 浮层开关 ---------------- */
   const FLYOUTS = ['start', 'quick', 'notif', 'widgets'];
-  /* 快捷设置 / 通知中心 / 隐藏图标菜单：右边缘对齐任务栏右端 */
+  /* 快捷设置 / 通知中心 / 隐藏图标菜单：改为悬浮 Dock 后贴近屏幕右下角弹出 */
   function anchorToDock(f) {
-    const r = $('#dock').getBoundingClientRect();
-    f.style.right = Math.max(12, Math.round(innerWidth - r.right + 8)) + 'px';
+    f.style.right = '12px';
   }
   function closeAll(except) {
     FLYOUTS.forEach(id => { if (id !== except) $('#' + id).classList.remove('open'); });
@@ -876,9 +875,7 @@
 
   function initLock() {
     const L = lk();
-    const dots = n => Array.from({ length: n }, (_, i) =>
-      `<i style="transform:rotate(${(i * 360 / n).toFixed(1)}deg) translateY(-17px);animation-delay:${(-i * 1.2 / n).toFixed(2)}s"></i>`).join('');
-    const logo = Icon.app('windows-color');
+    const bootLogo = '<div class="lk-winlogo"><i></i><i></i><i></i><i></i></div><div class="lk-dots"><i></i><i></i><i></i></div>';
     const account = readSettings();
     const accountName = account.accountName || USER;
     const keyboardRows = ['1234567890⌫', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'].map(row =>
@@ -887,7 +884,7 @@
     L.innerHTML = `
       <div class="lk-screen lk-lock">
         <div class="lk-time"></div><div class="lk-date"></div>
-        <div class="lk-hint">${Icon.glyph('chevron-up')}</div>
+        <div class="lk-hint">${Icon.glyph('chevron-up')}<span>点击或按任意键继续</span></div>
       </div>
       <div class="lk-screen lk-signin">
         <div class="lk-narr" hidden aria-live="polite"></div>
@@ -912,8 +909,8 @@
         </div>
       </div>
       <div class="lk-screen lk-sleep"></div>
-      <div class="lk-screen lk-shutdown"><div class="lk-logo">${logo}</div><div class="lk-dots">${dots(8)}</div><div class="lk-text"></div></div>
-      <div class="lk-screen lk-boot"><div class="lk-logo">${logo}</div><div class="lk-dots">${dots(8)}</div><div class="lk-text"></div></div>
+      <div class="lk-screen lk-shutdown">${bootLogo}<div class="lk-text"></div></div>
+      <div class="lk-screen lk-boot">${bootLogo}<div class="lk-text"></div></div>
       <div class="lk-screen lk-off"></div>`;
 
     L.addEventListener('click', e => {
@@ -976,12 +973,251 @@
       else if (LK.state === 'off') { LK.pending = 'boot'; lkSet('boot'); }
     }, true);
 
-    lkSet('lock');   // 每次打开页面都先显示锁屏
+    lkSet('desktop');   // 页面启动由进入流程（启动动画 → OOBE）接管；手动锁定仍显示锁屏
   }
 
-  /* ---------------- 底部任务栏 ---------------- */
+  /* ---------------- 进入流程：启动动画 + OOBE 开箱设置 ----------------
+     参考 windows11-pro.onrender.com 的 BootScreen / OobeSetup：
+     boot（2×2 彩色徽标 + 三点脉冲，可跳过）→ 7 步 OOBE → 桌面 */
+  const OOBE_STEPS = ['welcome', 'region', 'keyboard', 'account', 'privacy', 'theme', 'final'];
+  const OOBE_REGIONS = ['中国', '美国', '英国', '加拿大', '澳大利亚', '德国', '法国', '日本', '其他'];
+  const OOBE_KEYBOARDS = ['美式英语 (US)', '英式英语 (UK)', '加拿大法语', '德语', '法语', '日语', '其他'];
+  const OOBE_PRIVACY = [
+    ['location', 'map-pin', '位置', '允许应用访问你的位置'],
+    ['diagnostics', 'activity', '诊断数据', '向 Microsoft 发送诊断数据'],
+    ['tailoredExperiences', 'sparkles', '个性化体验', '获取个性化提示和建议'],
+    ['ads', 'megaphone', '广告', '允许应用展示个性化广告']
+  ];
+  let entryActive = false;
+  let entryBootOn = null, entryBootTimer = null;
+  const entryState = {
+    step: 'welcome', region: OOBE_REGIONS[0], keyboard: OOBE_KEYBOARDS[0], username: '',
+    privacy: { location: true, diagnostics: true, tailoredExperiences: false, ads: false },
+    theme: 'dark', settingUp: false, progress: 0, timer: null, doneTimer: null, transition: false
+  };
+
+  function oobeInner() {
+    const st = entryState;
+    const back = `<button class="win-btn win-btn-secondary ob-icon-btn" type="button" data-ob="back" aria-label="上一步">${Icon.glyph('chevron-left')}</button>`;
+    const next = (disabled) => `<button class="win-btn win-btn-primary ob-icon-btn" type="button" data-ob="next" aria-label="下一步"${disabled ? ' disabled' : ''}>${Icon.glyph('chevron-right')}</button>`;
+    if (st.step === 'welcome') {
+      return `<div class="ob-logo"><i></i><i></i><i></i><i></i></div>
+        <h1 class="ob-title">欢迎使用 Windows 11</h1>
+        <p class="ob-sub">让我们开始设置</p>
+        <button class="win-btn win-btn-primary win-btn-lg" type="button" data-ob="next">开始</button>`;
+    }
+    if (st.step === 'region') {
+      return `<div class="ob-head">${Icon.glyph('globe')}<h2>选择你的地区</h2></div>
+        <div class="ob-list">${OOBE_REGIONS.map(r => `<button class="ob-option ${st.region === r ? 'sel' : ''}" type="button" data-ob-option="region" data-value="${esc(r)}"><span>${esc(r)}</span>${st.region === r ? Icon.glyph('check') : ''}</button>`).join('')}</div>
+        <div class="ob-nav">${back}${next(false)}</div>`;
+    }
+    if (st.step === 'keyboard') {
+      return `<div class="ob-head">${Icon.glyph('keyboard')}<h2>键盘布局</h2></div>
+        <div class="ob-list">${OOBE_KEYBOARDS.map(k => `<button class="ob-option ${st.keyboard === k ? 'sel' : ''}" type="button" data-ob-option="keyboard" data-value="${esc(k)}"><span>${esc(k)}</span>${st.keyboard === k ? Icon.glyph('check') : ''}</button>`).join('')}</div>
+        <div class="ob-nav">${back}${next(false)}</div>`;
+    }
+    if (st.step === 'account') {
+      return `<div class="ob-head">${Icon.glyph('user')}<h2>创建你的账户</h2></div>
+        <div class="ob-account"><label class="ob-field-label" for="ob-username">用户名</label><input id="ob-username" class="win-input" type="text" value="${esc(st.username)}" placeholder="输入你的名字" maxlength="24" autocomplete="off" spellcheck="false"></div>
+        <div class="ob-nav">${back}${next(!st.username.trim())}</div>`;
+    }
+    if (st.step === 'privacy') {
+      return `<div class="ob-head">${Icon.glyph('shield')}<h2>隐私设置</h2></div>
+        <div class="ob-list ob-privacy">${OOBE_PRIVACY.map(([key, ic, title, desc]) => `<div class="ob-row"><div class="ob-row-left">${Icon.glyph(ic)}<div><p class="ob-row-title">${title}</p><p class="ob-row-desc">${desc}</p></div></div><button class="win-toggle ${st.privacy[key] ? 'active' : ''}" type="button" role="switch" aria-checked="${st.privacy[key]}" aria-label="${title}" data-ob-privacy="${key}"></button></div>`).join('')}</div>
+        <div class="ob-nav">${back}${next(false)}</div>`;
+    }
+    if (st.step === 'theme') {
+      return `<div class="ob-head">${Icon.glyph('palette')}<h2>选择你的主题</h2></div>
+        <div class="ob-themes">
+          <button class="ob-theme light" type="button" data-ob-theme="light" disabled title="当前版本仅提供深色主题"><div class="ob-theme-prev"><i></i></div><span>浅色</span></button>
+          <button class="ob-theme dark ${st.theme === 'dark' ? 'sel' : ''}" type="button" data-ob-theme="dark"><div class="ob-theme-prev"><i></i></div><span>深色</span></button>
+        </div>
+        <p class="ob-theme-note">当前版本仅提供深色主题</p>
+        <div class="ob-nav">${back}${next(false)}</div>`;
+    }
+    if (st.settingUp) {
+      return `<div class="ob-final"><div class="ob-loader">${Icon.glyph('refresh')}</div>
+        <h2 class="ob-title">正在准备就绪</h2>
+        <p class="ob-sub">这不会花费太长时间...</p>
+        <div class="ob-progressbar"><i style="width:${Math.round(st.progress)}%"></i></div>
+        <p class="ob-pct">${Math.round(st.progress)}%</p></div>`;
+    }
+    return `<div class="ob-final"><div class="ob-done-icon">${Icon.glyph('check')}</div>
+      <h2 class="ob-title">一切就绪！</h2>
+      <p class="ob-sub">欢迎，${esc(st.username.trim() || USER)}。你的 Windows 11 体验已准备就绪。</p>
+      <button class="win-btn win-btn-primary win-btn-lg" type="button" data-ob="finish">进入桌面</button></div>`;
+  }
+
+  function oobeRender(animate = true) {
+    const stage = $('#ob-stage'), prog = $('#ob-progress');
+    if (!stage) return;
+    const st = entryState.step;
+    const center = st === 'welcome' || st === 'final';
+    const wide = st === 'privacy';
+    stage.innerHTML = `<div class="ob-step ${center ? 'ob-center' : ''} ${wide ? 'ob-wide' : ''}${animate ? ' ob-in' : ''}">${oobeInner()}</div>`;
+    const idx = OOBE_STEPS.indexOf(st);
+    if (prog) prog.innerHTML = OOBE_STEPS.map((_, i) => `<i class="${i <= idx ? 'on' : ''}"></i>`).join('');
+    // 仅桌面端自动聚焦输入框；手机端避免自动弹出键盘并导致视口横向偏移
+    if (st === 'account' && innerWidth > 680) setTimeout(() => {
+      const inp = $('#ob-username');
+      if (!inp) return;
+      inp.focus({ preventScroll: true });
+      try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+    }, 80);
+  }
+
+  function oobeGo(dir) {
+    if (entryState.transition || entryState.settingUp) return;
+    const i = OOBE_STEPS.indexOf(entryState.step), ni = i + dir;
+    if (ni < 0 || ni >= OOBE_STEPS.length) return;
+    if (entryState.step === 'account' && dir > 0 && !entryState.username.trim()) return;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    entryState.transition = true;
+    const cur = $('#ob-stage .ob-step');
+    if (cur) cur.classList.add('ob-out');
+    setTimeout(() => {
+      if (!entryActive) return;
+      entryState.step = OOBE_STEPS[ni];
+      entryState.transition = false;
+      oobeRender(true);
+    }, 260);
+  }
+
+  function oobeSelect(kind, value) {
+    entryState[kind] = value;
+    document.querySelectorAll(`#ob-stage [data-ob-option="${kind}"]`).forEach(b => {
+      const on = b.dataset.value === value;
+      b.classList.toggle('sel', on);
+      const chk = b.querySelector('svg');
+      if (on && !chk) b.insertAdjacentHTML('beforeend', Icon.glyph('check'));
+      if (!on && chk) chk.remove();
+    });
+  }
+
+  function oobeTogglePrivacy(key) {
+    entryState.privacy[key] = !entryState.privacy[key];
+    const b = document.querySelector(`#ob-stage [data-ob-privacy="${key}"]`);
+    if (!b) return;
+    b.classList.toggle('active', entryState.privacy[key]);
+    b.setAttribute('aria-checked', String(entryState.privacy[key]));
+  }
+
+  function oobeFinish() {
+    if (entryState.settingUp) return;
+    entryState.settingUp = true;
+    entryState.progress = 0;
+    oobeRender(false);
+    clearInterval(entryState.timer); clearTimeout(entryState.doneTimer);
+    entryState.timer = setInterval(() => {
+      const p = entryState.progress + Math.random() * 16 + 6;
+      if (p >= 100) {
+        clearInterval(entryState.timer); entryState.timer = null;
+        entryState.progress = 100;
+        const bar = $('#ob-stage .ob-progressbar > i'), pct = $('#ob-stage .ob-pct');
+        if (bar) bar.style.width = '100%';
+        if (pct) pct.textContent = '100%';
+        entryState.doneTimer = setTimeout(oobeComplete, 500);
+      } else {
+        entryState.progress = p;
+        const bar = $('#ob-stage .ob-progressbar > i'), pct = $('#ob-stage .ob-pct');
+        if (bar) bar.style.width = Math.round(p) + '%';
+        if (pct) pct.textContent = Math.round(p) + '%';
+      }
+    }, 300);
+  }
+
+  function oobeComplete() {
+    if (!entryActive) return;
+    const name = (entryState.username.trim() || USER).slice(0, 24);
+    patchSettings({ accountName: name }, 'accountName');
+    saveShell({ oobe: { completed: true, region: entryState.region, keyboard: entryState.keyboard, privacy: entryState.privacy, theme: 'dark', completedAt: Date.now() } });
+    syncAccountShell();
+    const host = $('#entry'), oobe = $('#entry-oobe');
+    if (oobe) oobe.classList.add('leaving');
+    setTimeout(() => {
+      entryActive = false;
+      clearInterval(entryState.timer); clearTimeout(entryState.doneTimer);
+      if (host) host.innerHTML = '';
+      document.body.classList.remove('locked');
+      lkSet('desktop');
+      toast('Windows 11', `欢迎回来，${name}。`);
+    }, 450);
+  }
+
+  function initEntry() {
+    const host = $('#entry');
+    if (!host) return;
+    const account = readSettings();
+    clearTimeout(entryBootOn); clearTimeout(entryBootTimer);
+    clearInterval(entryState.timer); clearTimeout(entryState.doneTimer);
+    Object.assign(entryState, {
+      step: 'welcome', region: OOBE_REGIONS[0], keyboard: OOBE_KEYBOARDS[0],
+      username: account.accountName || USER,
+      privacy: { location: true, diagnostics: true, tailoredExperiences: false, ads: false },
+      theme: 'dark', settingUp: false, progress: 0, timer: null, doneTimer: null, transition: false
+    });
+    entryActive = true;
+    document.body.classList.add('locked');
+    host.innerHTML = `
+      <div class="entry-boot" id="entry-boot">
+        <div class="eb-logo"><i></i><i></i><i></i><i></i></div>
+        <div class="eb-dots"><i></i><i></i><i></i></div>
+        <button class="eb-skip" type="button">点击跳过</button>
+      </div>
+      <div class="entry-oobe" id="entry-oobe" hidden>
+        <div class="ob-glow ob-glow-a"></div>
+        <div class="ob-glow ob-glow-b"></div>
+        <div class="ob-stage" id="ob-stage"></div>
+        <div class="ob-progress" id="ob-progress"></div>
+      </div>`;
+    const boot = $('#entry-boot');
+    const finishBoot = () => {
+      if (!entryActive || !boot || boot.classList.contains('leaving')) return;
+      clearTimeout(entryBootOn); clearTimeout(entryBootTimer);
+      boot.classList.add('leaving');
+      setTimeout(() => {
+        if (!entryActive) return;
+        boot.hidden = true;
+        const oobe = $('#entry-oobe');
+        if (oobe) {
+          oobe.hidden = false;
+          requestAnimationFrame(() => oobe.classList.add('show'));
+        }
+        oobeRender(true);
+      }, 600);
+    };
+    entryBootOn = setTimeout(() => boot.classList.add('on'), 200);
+    entryBootTimer = setTimeout(finishBoot, 3500);
+    boot.querySelector('.eb-skip').addEventListener('click', finishBoot);
+
+    const stage = $('#ob-stage');
+    stage.addEventListener('click', e => {
+      if (entryState.transition || entryState.settingUp) return;
+      const opt = e.target.closest('[data-ob-option]');
+      if (opt) { oobeSelect(opt.dataset.obOption, opt.dataset.value); return; }
+      const priv = e.target.closest('[data-ob-privacy]');
+      if (priv) { oobeTogglePrivacy(priv.dataset.obPrivacy); return; }
+      const theme = e.target.closest('[data-ob-theme]');
+      if (theme) { if (!theme.disabled) entryState.theme = theme.dataset.obTheme; return; }
+      const act = e.target.closest('[data-ob]');
+      if (!act || act.disabled) return;
+      if (act.dataset.ob === 'next') oobeGo(1);
+      else if (act.dataset.ob === 'back') oobeGo(-1);
+      else if (act.dataset.ob === 'finish') oobeFinish();
+    });
+    stage.addEventListener('input', e => {
+      if (!e.target || e.target.id !== 'ob-username') return;
+      entryState.username = e.target.value;
+      const btn = stage.querySelector('[data-ob="next"]');
+      if (btn) btn.disabled = !entryState.username.trim();
+    });
+  }
+
+  /* ---------------- 底部 Apple 风格 Dock ---------------- */
   function saveDockPins() { saveShell({ dockPinned: DOCK_PINNED }); }
+  let dockBase = [];
   function renderDock() {
+    dockBase = [];
     const host = $('#dock-items');
     const wins = WM.list();
     const order = [...DOCK_PINNED];
@@ -992,7 +1228,7 @@
       const list = wins.filter(w => w.appId === id);
       const currentList = list.filter(w => deskOf(w) === activeDesk);
       const isActive = active && active.appId === id && deskOf(active) === activeDesk;
-      return `<button class="dk-btn ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}${list.length > currentList.length ? '（其他桌面）' : ''}" aria-label="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
+      return `<button class="dk-btn dk-app ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}${list.length > currentList.length ? '（其他桌面）' : ''}" aria-label="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
     }).join('');
     host.innerHTML = `<button class="dk-btn dk-start" data-act="start" data-tip="开始">${Icon.app('windows-color')}</button><button class="dk-btn dk-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button><button class="dk-btn dk-taskview" data-act="taskview" data-tip="任务视图">${Icon.glyph('taskview')}</button><span class="dk-sep"></span>${apps}`;
     if ($('#start').classList.contains('open')) host.querySelector('[data-act="start"]').classList.add('open');
@@ -1049,6 +1285,35 @@
     });
     WM.onChange(renderDock);
     renderDock();
+
+    /* macOS 风格 Dock 放大：仅鼠标/触控板生效，触摸屏保持原样避免误触与滚动冲突 */
+    const items = $('#dock-items');
+    const measureDock = () => {
+      const ir = items.getBoundingClientRect();
+      dockBase = [...items.querySelectorAll('.dk-btn')].map(b => {
+        const r = b.getBoundingClientRect();
+        return { el: b, c: r.left + r.width / 2 - ir.left };
+      });
+    };
+    items.addEventListener('pointerenter', e => {
+      if (e.pointerType === 'touch') return;
+      measureDock();
+    });
+    items.addEventListener('pointermove', e => {
+      if (e.pointerType === 'touch') return;
+      if (!dockBase.length) measureDock();
+      if (!dockBase.length) return;
+      const ir = items.getBoundingClientRect();
+      const x = e.clientX - ir.left;
+      dockBase.forEach(({ el, c }) => {
+        const t = Math.max(0, 1 - Math.abs(x - c) / 118);
+        el.style.setProperty('--s', (1 + 0.46 * Math.pow(t, 1.6)).toFixed(3));
+      });
+    });
+    items.addEventListener('pointerleave', () => {
+      dockBase.forEach(({ el }) => el.style.removeProperty('--s'));
+      dockBase = [];
+    });
   }
 
   /* ---------------- 开始菜单 ---------------- */
@@ -2122,6 +2387,7 @@
     initWidgets();
     initTouch();
     initLock();
+    initEntry();
     syncShellSettings();
     document.addEventListener('app-settings-external', e => {
       settingsCache = Object.assign({}, diskStore().settings || {});
@@ -2154,12 +2420,12 @@
 
     // 点击外部关闭浮层
     document.addEventListener('pointerdown', e => {
-      if (lockShown()) return;
+      if (lockShown() || entryActive) return;
       if (e.target.closest('.flyout, .ctx, .ctx-sub, #dock-tray, #tray-overflow, [data-fly], [data-act="start"], [data-act="search"], #tray-overflow-btn')) return;
       closeAll();
     }, true);
     document.addEventListener('keydown', e => {
-      if (lockShown()) return;
+      if (lockShown() || entryActive) return;
       if (e.key === 'Escape') {
         if (taskViewOpen) { e.preventDefault(); closeTaskView(); }
         else { closeAll(); closeCtx(); }
