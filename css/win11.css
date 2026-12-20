@@ -73,11 +73,11 @@
   --radius-window: 12px;   /* 顶层容器：窗口 / 浮层 / 对话框（玻璃边缘更柔和） */
   --radius-control: 6px;   /* 页内控件：按钮 / 列表背板 / 输入框 */
   --titlebar-h: 32px;      /* 标准标题栏 */
-  --dock-h: 66px;          /* Apple 风格悬浮 Dock 高度 */
-  --dock-gap: 10px;        /* Dock 距屏幕底部的悬浮间距 */
-  --dock-space: 82px;      /* 窗口工作区下边界（Dock 顶部 + 6px） */
-  --dock-top: 88px;        /* 浮层锚点：Dock 上沿 + 12px */
-  --start-gap: 8px;        /* Dock 与开始菜单间距 */
+  --dock-h: 48px;          /* Windows 11 任务栏高度 */
+  --dock-gap: 0px;         /* 任务栏贴底 */
+  --dock-space: 48px;      /* 窗口工作区下边界 */
+  --dock-top: 56px;        /* 浮层锚点：任务栏上沿 + 8px */
+  --start-gap: 8px;        /* 任务栏与开始菜单间距 */
   --start-w: 642px;
   --start-h: 724px;
 
@@ -209,7 +209,10 @@ svg { display: block; flex: none; }
   width: 100%;
   height: 100%;
   display: block;
+  opacity: 0;
+  visibility: hidden;
 }
+body.wallpaper-ready #wallpaper { opacity: 1; visibility: visible; transition: opacity .5s ease; }
 
 /* 桌面图标：靠左侧按列排布（Win11 默认） */
 #desktop-icons {
@@ -218,10 +221,10 @@ svg { display: block; flex: none; }
   right: 0;
   top: 0;
   bottom: var(--dock-space);
-  padding: 8px 0 0 8px;
+  padding: 10px 0 0 10px;
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(auto-fill, 96px);
+  grid-template-rows: repeat(auto-fill, 108px);
   grid-auto-columns: 92px;
   align-content: start;
   justify-content: start;
@@ -229,20 +232,21 @@ svg { display: block; flex: none; }
 
 .dicon {
   width: 92px;
-  height: 96px;
-  border-radius: var(--radius-control);
+  height: 108px;
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 6px;
+  justify-content: flex-start;
+  padding-top: 8px;
   gap: 5px;
   position: relative;
 }
-.dicon svg { width: 48px; height: 48px; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); }
-.dicon span {
+.dicon svg { width: 60px; height: 60px; flex: none; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .45)); }
+.dicon > span {
   font-size: 12px;
   line-height: 16px;
-  max-width: 84px;
+  max-width: 86px;
   text-align: center;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -271,14 +275,28 @@ svg { display: block; flex: none; }
 }
 
 /* 查看：大图标 / 中等图标 / 小图标 */
-#desktop-icons[data-view="large"] { grid-template-rows: repeat(auto-fill, 118px); grid-auto-columns: 112px; }
-#desktop-icons[data-view="large"] .dicon { width: 112px; height: 118px; padding-top: 10px; }
-#desktop-icons[data-view="large"] .dicon svg { width: 64px; height: 64px; }
-#desktop-icons[data-view="large"] .dicon span { font-size: 13px; line-height: 17px; max-width: 104px; }
-#desktop-icons[data-view="small"] { grid-template-rows: repeat(auto-fill, 68px); grid-auto-columns: 76px; }
-#desktop-icons[data-view="small"] .dicon { width: 76px; height: 68px; padding-top: 4px; gap: 3px; }
-#desktop-icons[data-view="small"] .dicon svg { width: 32px; height: 32px; }
-#desktop-icons[data-view="small"] .dicon span { font-size: 11px; line-height: 14px; max-width: 72px; }
+#desktop-icons[data-view="large"] { grid-template-rows: repeat(auto-fill, 132px); grid-auto-columns: 108px; }
+#desktop-icons[data-view="large"] .dicon { width: 108px; height: 132px; padding-top: 10px; gap: 6px; }
+#desktop-icons[data-view="large"] .dicon svg { width: 78px; height: 78px; }
+#desktop-icons[data-view="large"] .dicon > span { font-size: 13px; line-height: 17px; max-width: 100px; }
+#desktop-icons[data-view="small"] { grid-template-rows: repeat(auto-fill, 84px); grid-auto-columns: 76px; }
+#desktop-icons[data-view="small"] .dicon { width: 76px; height: 84px; padding-top: 5px; gap: 3px; }
+#desktop-icons[data-view="small"] .dicon svg { width: 40px; height: 40px; }
+#desktop-icons[data-view="small"] .dicon > span { font-size: 11px; line-height: 14px; max-width: 72px; }
+
+/* 手机宽度：收紧桌面网格，保留名称并保证全部图标在屏幕内 */
+@media (max-width: 680px) {
+  #desktop-icons { grid-template-rows: repeat(auto-fill, 94px); grid-auto-columns: 84px; }
+  #desktop-icons .dicon { width: 84px; height: 94px; padding-top: 6px; gap: 4px; }
+  #desktop-icons .dicon svg { width: 50px; height: 50px; }
+  #desktop-icons .dicon > span { font-size: 11px; line-height: 14px; max-width: 78px; }
+}
+@media (max-width: 360px) {
+  #desktop-icons { padding: 6px 0 0 6px; grid-template-rows: repeat(auto-fill, 64px); grid-auto-columns: 64px; }
+  #desktop-icons .dicon { width: 64px; height: 64px; padding-top: 2px; gap: 1px; border-radius: 8px; }
+  #desktop-icons .dicon svg { width: 38px; height: 38px; }
+  #desktop-icons .dicon > span { font-size: 9.5px; line-height: 11px; max-width: 62px; padding: 0 1px; }
+}
 
 #rubber {
   position: fixed;
@@ -344,106 +362,81 @@ svg { display: block; flex: none; }
 #tray-overflow .tray-btn { width: 32px; height: 32px; padding: 0; justify-content: center; }
 
 /* ==========================================================================
-   Apple 风格悬浮 Dock：居中毛玻璃胶囊 + 放大动效 + 运行指示点
+   Windows 11 任务栏：全宽 48px、居中图标、左侧小组件、右侧系统托盘
    ========================================================================== */
 #dock {
   position: fixed;
-  left: 50%;
-  bottom: var(--dock-gap);
-  transform: translateX(-50%);
+  inset: auto 0 0 0;
   height: var(--dock-h);
-  max-width: calc(100vw - 16px);
-  padding: 0 10px;
-  border-radius: 22px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, .18), rgba(255, 255, 255, .09));
-  backdrop-filter: blur(32px) saturate(190%);
-  -webkit-backdrop-filter: blur(32px) saturate(190%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32), inset 0 0 0 1px rgba(255, 255, 255, .16),
-    0 14px 38px rgba(0, 0, 0, .42), 0 3px 10px rgba(0, 0, 0, .24);
-  display: flex;
+  padding: 0;
+  border-radius: 0;
+  background: rgba(22, 25, 30, .58);
+  backdrop-filter: blur(36px) saturate(1.45);
+  -webkit-backdrop-filter: blur(36px) saturate(1.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .09), 0 -8px 32px rgba(0, 0, 0, .12);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 2px;
   z-index: 9000;
   user-select: none;
-  transition: transform .28s var(--ease-mac), opacity .2s;
 }
-#dock-widgets { display: flex; align-items: center; padding: 0 2px; min-width: 0; flex: none; }
-#dock-center { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; }
-#dock-items { position: relative; display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 2px 2px; }
-#dock-tray {
-  display: flex; align-items: center; gap: 2px; height: 100%; flex: none;
-  padding-left: 6px; margin-left: 4px; border-left: 1px solid rgba(255, 255, 255, .18);
-}
-#dock-widgets .tray-btn { height: 42px; padding: 0 9px; border-radius: 12px; gap: 5px; }
-#dock-widgets .tray-btn svg { width: 22px; height: 22px; }
-#dock-widgets .tray-btn span { display: none; }
-#dock-tray .tray-btn { height: 42px; padding: 0 7px; border-radius: 12px; }
-#tray-clock .date { display: none; }
-#dock-tray .tray-btn:hover, #dock-tray .tray-btn.open,
-#dock-widgets .tray-btn:hover, #dock-widgets .tray-btn.open { background: rgba(255, 255, 255, .16); }
+#dock-widgets { justify-self: start; display: flex; align-items: center; padding-left: 4px; min-width: 0; }
+#dock-center { justify-self: center; display: flex; align-items: center; min-width: 0; }
+#dock-items { display: flex; align-items: center; gap: 2px; height: 100%; }
+#dock-tray { justify-self: end; padding-right: 4px; }
 
 .dk-btn {
-  width: 46px;
-  height: 46px;
-  border-radius: 12px;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   position: relative;
   flex: none;
-  transform-origin: 50% 100%;
-  transform: scale(var(--s, 1)) translateY(calc((var(--s, 1) - 1) * -14px));
-  transition: transform .16s cubic-bezier(.2, .8, .25, 1), background-color .15s, filter .12s;
-  will-change: transform;
+  transition: background-color .08s linear;
 }
-.dk-btn svg { width: 42px; height: 42px; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .3)); pointer-events: none; }
-.dk-btn[data-act] {
-  background: rgba(255, 255, 255, .14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 3px 8px rgba(0, 0, 0, .22);
+.dk-btn svg { width: 24px; height: 24px; }
+.dk-btn[data-act] svg { width: 20px; height: 20px; }
+.dk-btn[data-act].dk-start svg { width: 24px; height: 24px; }
+.dk-btn:hover { background: rgba(255, 255, 255, .075); }
+.dk-btn:active { background: rgba(255, 255, 255, .045); }
+.dk-btn.open, .dk-btn.active { background: rgba(255, 255, 255, .06); }
+.dk-btn.open::before {
+  content: ''; position: absolute; inset: 5px; border-radius: var(--radius-control);
+  background: rgba(255, 255, 255, .055); pointer-events: none;
 }
-.dk-btn[data-act]:hover { background: rgba(255, 255, 255, .22); }
-.dk-btn[data-act].open {
-  background: rgba(255, 255, 255, .28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 0 0 1px rgba(255, 255, 255, .16), 0 3px 8px rgba(0, 0, 0, .22);
-}
-.dk-btn[data-act] svg { width: 23px; height: 23px; filter: none; }
-.dk-btn[data-act].dk-start svg { width: 25px; height: 25px; }
-.dk-btn.dk-app:hover { filter: brightness(1.06); }
-.dk-btn:active { filter: brightness(.86); }
 .dk-btn .ind {
   position: absolute;
-  bottom: -5px;
+  bottom: 1px;
   left: 50%;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, .72);
+  width: 6px;
+  height: 3px;
+  margin-left: -3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, .62);
   opacity: 0;
-  transition: opacity .15s linear, background-color .15s linear;
-  pointer-events: none;
+  transition: width .14s var(--ease-out), opacity .12s linear;
 }
 .dk-btn.running .ind { opacity: 1; }
-.dk-btn.active .ind { opacity: 1; background: #fff; box-shadow: 0 0 6px rgba(255, 255, 255, .55); }
-.dk-sep { width: 1px; height: 36px; margin: 0 5px; background: rgba(255, 255, 255, .18); flex: none; align-self: center; }
+.dk-btn.active .ind { width: 16px; background: var(--accent-fill-default); }
+.dk-sep { width: 1px; height: 24px; margin: 0 4px; background: rgba(255, 255, 255, .09); flex: none; }
 
-/* 设置 → 任务栏：自动隐藏 Dock / 隐藏任务视图按钮 */
-body.dock-auto #dock { transform: translate(-50%, calc(100% + 18px)); }
-body.dock-auto.dock-peek #dock { transform: translateX(-50%); }
+/* 设置 → 任务栏：自动隐藏任务栏 / 隐藏任务视图按钮 */
+body.dock-auto #dock { transform: translateY(100%); transition: transform .18s var(--ease-out); }
+body.dock-auto.dock-peek #dock { transform: none; }
 body.no-tv .dk-btn[data-act="taskview"] { display: none; }
 
 @media (max-width: 900px) {
   #dock-widgets .tray-btn span { display: none; }
-  #dock-items { gap: 4px; }
-  .dk-btn { width: 42px; height: 42px; }
-  .dk-btn svg { width: 38px; height: 38px; }
-  .dk-btn[data-act] svg { width: 21px; height: 21px; }
+  #dock-items { gap: 0; }
+  .dk-btn { width: 36px; }
   #tray-onedrive, #tray-ime { display: none; }
 }
 #dock-center { scrollbar-width: none; }
 #dock-center::-webkit-scrollbar { display: none; }
 
 @media (max-width: 680px) {
-  :root { --dock-h: 58px; --dock-gap: 6px; --dock-space: 70px; --dock-top: 76px; --start-w: calc(100vw - 16px); }
+  :root { --start-w: calc(100vw - 16px); }
   #start { max-height: calc(100dvh - var(--dock-space) - var(--start-gap) - 8px); }
   .st-search, .st-head, .st-all-head { margin-left: 14px; margin-right: 14px; }
   .st-grid { margin-left: 12px; margin-right: 12px; }
@@ -461,27 +454,29 @@ body.no-tv .dk-btn[data-act="taskview"] { display: none; }
   .lk-corner.bl { left: 10px; }
   .lk-corner.br { right: 10px; }
   .lk-cbtn { min-width: 44px; min-height: 44px; }
-  #dock { padding: 0 6px; border-radius: 19px; max-width: calc(100vw - 12px); gap: 0; }
   #dock-widgets { display: none; }
-  #dock-center { flex: 0 1 auto; overflow-x: auto; overflow-y: hidden; min-width: 0; }
-  #dock-items { width: max-content; gap: 4px; padding: 0; }
-  .dk-btn { width: 42px; height: 42px; }
-  .dk-btn svg { width: 38px; height: 38px; }
-  .dk-btn[data-act] svg { width: 21px; height: 21px; }
-  #dock-tray { border-left: 0; padding-left: 2px; margin-left: 0; background: transparent; }
-  #dock-tray .tray-btn { padding: 0 4px; height: 40px; }
+  #dock { grid-template-columns: minmax(0, 1fr) auto; }
+  #dock-center { justify-self: stretch; overflow-x: auto; overflow-y: hidden; }
+  #dock-items { width: max-content; }
+  #dock-tray { position: relative; z-index: 2; background: rgba(28, 28, 28, .96); }
+  #dock-tray .tray-btn { padding: 0 5px; }
   #tray-overflow-btn, #tray-ime, #tray-onedrive { display: none; }
   #tray-clock .date { display: none; }
 }
 
-/* 窄屏：收紧托盘文字与小组件温度 */
+/* 窄屏：保持 24px 图标，仅收紧间距与托盘文字 */
 @media (max-width: 1240px) {
-  #dock-tray .tray-btn { padding: 0 6px; }
+  .tray-btn { padding: 0 6px; }
   #tray-qs { gap: 6px; }
 }
 @media (max-width: 1080px) {
   #dock-widgets span, #tray-clock .date { display: none; }
   #tray-qs svg:nth-child(n+2) { display: none; }
+}
+@media (max-width: 900px) {
+  .dk-btn { width: 36px; }
+  .dk-btn svg { width: 22px; height: 22px; }
+  .dk-btn[data-act] svg { width: 19px; height: 19px; }
 }
 
 /* ==========================================================================
@@ -1246,28 +1241,56 @@ body.locked #tooltip { visibility: hidden; }
 #lock[data-state="boot"] .lk-boot,
 #lock[data-state="off"] .lk-off { display: flex; }
 
-/* ---------- 锁屏：与 OOBE 统一的深蓝渐变 + 柔和光晕 ---------- */
+/* ---------- 锁屏：使用桌面壁纸 + 高级感线条时钟 ---------- */
 .lk-lock, .lk-signin {
   background:
-    radial-gradient(circle at 12% 20%, rgba(59, 130, 246, .14), transparent 34%),
-    radial-gradient(circle at 88% 80%, rgba(168, 85, 247, .14), transparent 34%),
-    linear-gradient(135deg, #1a1a2e 0%, #16213e 52%, #0f3460 100%);
+    linear-gradient(180deg, rgba(22, 18, 52, .38), rgba(22, 18, 52, .16) 42%, rgba(22, 18, 52, .46)),
+    url('../img/wallpaper.jpg') center / cover no-repeat;
 }
 .lk-lock { flex-direction: column; align-items: center; justify-content: center; padding: 0 20px; }
+.lk-lock::before {
+  content: '';
+  width: clamp(48px, 7vw, 84px);
+  height: 1px;
+  margin-bottom: clamp(20px, 4vh, 34px);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .85), transparent);
+  box-shadow: 0 0 12px rgba(255, 255, 255, .35);
+}
 .lk-time {
   font-family: var(--font-display);
-  font-size: clamp(64px, 14vh, 128px);
-  line-height: 1.05;
-  font-weight: 300;
-  letter-spacing: -2px;
+  font-size: clamp(56px, min(24vw, 15vh), 132px);
+  line-height: 1;
+  font-weight: 200;
+  letter-spacing: .04em;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 2px 24px rgba(0, 0, 0, .35);
+  color: rgba(255, 255, 255, .08);
+  -webkit-text-stroke: 1.3px rgba(255, 255, 255, .94);
+  text-shadow: 0 6px 32px rgba(24, 16, 66, .45);
+  padding-left: .04em;
 }
-.lk-date { font-size: clamp(18px, 2.6vh, 26px); line-height: 32px; margin-top: 6px; color: rgba(255, 255, 255, .66); }
+.lk-date {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2vw, 20px);
+  margin-top: clamp(14px, 2.4vh, 22px);
+  font-size: clamp(15px, 2.2vh, 21px);
+  line-height: 1.4;
+  letter-spacing: .22em;
+  color: rgba(255, 255, 255, .88);
+  text-shadow: 0 1px 14px rgba(24, 16, 66, .5);
+}
+.lk-date::before, .lk-date::after {
+  content: '';
+  width: clamp(32px, 8vw, 88px);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .65));
+}
+.lk-date::after { transform: scaleX(-1); }
 .lk-hint {
   position: absolute; left: 0; right: 0; bottom: 36px;
   display: flex; align-items: center; justify-content: center; gap: 6px;
-  color: rgba(255, 255, 255, .55); font-size: 13px;
+  color: rgba(255, 255, 255, .78); font-size: 13px;
+  text-shadow: 0 1px 10px rgba(24, 16, 66, .5);
   animation: lkFloat 2.4s ease-in-out infinite;
 }
 .lk-hint svg { width: 18px; height: 18px; }

@@ -407,9 +407,10 @@
 
   /* ---------------- 浮层开关 ---------------- */
   const FLYOUTS = ['start', 'quick', 'notif', 'widgets'];
-  /* 快捷设置 / 通知中心 / 隐藏图标菜单：改为悬浮 Dock 后贴近屏幕右下角弹出 */
+  /* 快捷设置 / 通知中心 / 隐藏图标菜单：右边缘对齐任务栏右端 */
   function anchorToDock(f) {
-    f.style.right = '12px';
+    const r = $('#dock').getBoundingClientRect();
+    f.style.right = Math.max(12, Math.round(innerWidth - r.right + 8)) + 'px';
   }
   function closeAll(except) {
     FLYOUTS.forEach(id => { if (id !== except) $('#' + id).classList.remove('open'); });
@@ -979,7 +980,7 @@
   /* ---------------- 进入流程：启动动画 + OOBE 开箱设置 ----------------
      参考 windows11-pro.onrender.com 的 BootScreen / OobeSetup：
      boot（2×2 彩色徽标 + 三点脉冲，可跳过）→ 7 步 OOBE → 桌面 */
-  const OOBE_STEPS = ['welcome', 'region', 'keyboard', 'account', 'privacy', 'theme', 'final'];
+  const OOBE_STEPS = ['welcome', 'region', 'keyboard', 'account', 'privacy', 'final'];
   const OOBE_REGIONS = ['中国', '美国', '英国', '加拿大', '澳大利亚', '德国', '法国', '日本', '其他'];
   const OOBE_KEYBOARDS = ['美式英语 (US)', '英式英语 (UK)', '加拿大法语', '德语', '法语', '日语', '其他'];
   const OOBE_PRIVACY = [
@@ -993,7 +994,7 @@
   const entryState = {
     step: 'welcome', region: OOBE_REGIONS[0], keyboard: OOBE_KEYBOARDS[0], username: '',
     privacy: { location: true, diagnostics: true, tailoredExperiences: false, ads: false },
-    theme: 'dark', settingUp: false, progress: 0, timer: null, doneTimer: null, transition: false
+    settingUp: false, progress: 0, timer: null, doneTimer: null, transition: false
   };
 
   function oobeInner() {
@@ -1026,15 +1027,6 @@
         <div class="ob-list ob-privacy">${OOBE_PRIVACY.map(([key, ic, title, desc]) => `<div class="ob-row"><div class="ob-row-left">${Icon.glyph(ic)}<div><p class="ob-row-title">${title}</p><p class="ob-row-desc">${desc}</p></div></div><button class="win-toggle ${st.privacy[key] ? 'active' : ''}" type="button" role="switch" aria-checked="${st.privacy[key]}" aria-label="${title}" data-ob-privacy="${key}"></button></div>`).join('')}</div>
         <div class="ob-nav">${back}${next(false)}</div>`;
     }
-    if (st.step === 'theme') {
-      return `<div class="ob-head">${Icon.glyph('palette')}<h2>选择你的主题</h2></div>
-        <div class="ob-themes">
-          <button class="ob-theme light" type="button" data-ob-theme="light" disabled title="当前版本仅提供深色主题"><div class="ob-theme-prev"><i></i></div><span>浅色</span></button>
-          <button class="ob-theme dark ${st.theme === 'dark' ? 'sel' : ''}" type="button" data-ob-theme="dark"><div class="ob-theme-prev"><i></i></div><span>深色</span></button>
-        </div>
-        <p class="ob-theme-note">当前版本仅提供深色主题</p>
-        <div class="ob-nav">${back}${next(false)}</div>`;
-    }
     if (st.settingUp) {
       return `<div class="ob-final"><div class="ob-loader">${Icon.glyph('refresh')}</div>
         <h2 class="ob-title">正在准备就绪</h2>
@@ -1055,6 +1047,8 @@
     const center = st === 'welcome' || st === 'final';
     const wide = st === 'privacy';
     stage.innerHTML = `<div class="ob-step ${center ? 'ob-center' : ''} ${wide ? 'ob-wide' : ''}${animate ? ' ob-in' : ''}">${oobeInner()}</div>`;
+    // 壁纸延迟到“一切就绪！”步骤才真正渲染，避免启动/设置阶段提前闪现。
+    if (st === 'final' && !entryState.settingUp) Wallpaper.show();
     const idx = OOBE_STEPS.indexOf(st);
     if (prog) prog.innerHTML = OOBE_STEPS.map((_, i) => `<i class="${i <= idx ? 'on' : ''}"></i>`).join('');
     // 仅桌面端自动聚焦输入框；手机端避免自动弹出键盘并导致视口横向偏移
@@ -1130,7 +1124,7 @@
     if (!entryActive) return;
     const name = (entryState.username.trim() || USER).slice(0, 24);
     patchSettings({ accountName: name }, 'accountName');
-    saveShell({ oobe: { completed: true, region: entryState.region, keyboard: entryState.keyboard, privacy: entryState.privacy, theme: 'dark', completedAt: Date.now() } });
+    saveShell({ oobe: { completed: true, region: entryState.region, keyboard: entryState.keyboard, privacy: entryState.privacy, completedAt: Date.now() } });
     syncAccountShell();
     const host = $('#entry'), oobe = $('#entry-oobe');
     if (oobe) oobe.classList.add('leaving');
@@ -1146,7 +1140,7 @@
 
   function initEntry() {
     const host = $('#entry');
-    if (!host) return;
+    if (!host) { Wallpaper.show(); return; }
     const account = readSettings();
     clearTimeout(entryBootOn); clearTimeout(entryBootTimer);
     clearInterval(entryState.timer); clearTimeout(entryState.doneTimer);
@@ -1154,7 +1148,7 @@
       step: 'welcome', region: OOBE_REGIONS[0], keyboard: OOBE_KEYBOARDS[0],
       username: account.accountName || USER,
       privacy: { location: true, diagnostics: true, tailoredExperiences: false, ads: false },
-      theme: 'dark', settingUp: false, progress: 0, timer: null, doneTimer: null, transition: false
+      settingUp: false, progress: 0, timer: null, doneTimer: null, transition: false
     });
     entryActive = true;
     document.body.classList.add('locked');
@@ -1197,8 +1191,6 @@
       if (opt) { oobeSelect(opt.dataset.obOption, opt.dataset.value); return; }
       const priv = e.target.closest('[data-ob-privacy]');
       if (priv) { oobeTogglePrivacy(priv.dataset.obPrivacy); return; }
-      const theme = e.target.closest('[data-ob-theme]');
-      if (theme) { if (!theme.disabled) entryState.theme = theme.dataset.obTheme; return; }
       const act = e.target.closest('[data-ob]');
       if (!act || act.disabled) return;
       if (act.dataset.ob === 'next') oobeGo(1);
@@ -1213,11 +1205,9 @@
     });
   }
 
-  /* ---------------- 底部 Apple 风格 Dock ---------------- */
+  /* ---------------- 底部任务栏 ---------------- */
   function saveDockPins() { saveShell({ dockPinned: DOCK_PINNED }); }
-  let dockBase = [];
   function renderDock() {
-    dockBase = [];
     const host = $('#dock-items');
     const wins = WM.list();
     const order = [...DOCK_PINNED];
@@ -1228,7 +1218,7 @@
       const list = wins.filter(w => w.appId === id);
       const currentList = list.filter(w => deskOf(w) === activeDesk);
       const isActive = active && active.appId === id && deskOf(active) === activeDesk;
-      return `<button class="dk-btn dk-app ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}${list.length > currentList.length ? '（其他桌面）' : ''}" aria-label="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
+      return `<button class="dk-btn ${list.length ? 'running' : ''} ${isActive ? 'active' : ''}" data-app="${id}" data-tip="${esc(a.name)}${list.length > currentList.length ? '（其他桌面）' : ''}" aria-label="${esc(a.name)}">${Icon.app(a.icon)}<span class="ind"></span></button>`;
     }).join('');
     host.innerHTML = `<button class="dk-btn dk-start" data-act="start" data-tip="开始">${Icon.app('windows-color')}</button><button class="dk-btn dk-search" data-act="search" data-tip="搜索">${Icon.glyph('search')}</button><button class="dk-btn dk-taskview" data-act="taskview" data-tip="任务视图">${Icon.glyph('taskview')}</button><span class="dk-sep"></span>${apps}`;
     if ($('#start').classList.contains('open')) host.querySelector('[data-act="start"]').classList.add('open');
@@ -1285,35 +1275,6 @@
     });
     WM.onChange(renderDock);
     renderDock();
-
-    /* macOS 风格 Dock 放大：仅鼠标/触控板生效，触摸屏保持原样避免误触与滚动冲突 */
-    const items = $('#dock-items');
-    const measureDock = () => {
-      const ir = items.getBoundingClientRect();
-      dockBase = [...items.querySelectorAll('.dk-btn')].map(b => {
-        const r = b.getBoundingClientRect();
-        return { el: b, c: r.left + r.width / 2 - ir.left };
-      });
-    };
-    items.addEventListener('pointerenter', e => {
-      if (e.pointerType === 'touch') return;
-      measureDock();
-    });
-    items.addEventListener('pointermove', e => {
-      if (e.pointerType === 'touch') return;
-      if (!dockBase.length) measureDock();
-      if (!dockBase.length) return;
-      const ir = items.getBoundingClientRect();
-      const x = e.clientX - ir.left;
-      dockBase.forEach(({ el, c }) => {
-        const t = Math.max(0, 1 - Math.abs(x - c) / 118);
-        el.style.setProperty('--s', (1 + 0.46 * Math.pow(t, 1.6)).toFixed(3));
-      });
-    });
-    items.addEventListener('pointerleave', () => {
-      dockBase.forEach(({ el }) => el.style.removeProperty('--s'));
-      dockBase = [];
-    });
   }
 
   /* ---------------- 开始菜单 ---------------- */
@@ -1987,7 +1948,7 @@
     const items = deskSorted();
     host.dataset.view = desk.view;
     host.hidden = !desk.showIcons;
-    host.innerHTML = items.map(it => `<div class="dicon ${desk.sel.has(it.id) ? 'sel' : ''}" data-id="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.name)}">${Icon.app(it.icon)}<span>${esc(it.name)}</span></div>`).join('');
+    host.innerHTML = items.map(it => `<div class="dicon ${desk.sel.has(it.id) ? 'sel' : ''}" data-id="${esc(it.id)}" role="button" tabindex="0" aria-label="${esc(it.name)}" title="${esc(it.name)}">${Icon.app(it.icon)}<span>${esc(it.name)}</span></div>`).join('');
     if (!desk.editing) return;
     const row = host.querySelector(`[data-id="${CSS.escape(desk.editing)}"] span`);
     if (!row) { desk.editing = null; return; }

@@ -1051,9 +1051,8 @@
     background: { title: '背景', parent: 'personalization', custom: 'wp' },
     colors: { title: '颜色', parent: 'personalization', custom: 'sw' },
     theme: { title: '主题', parent: 'personalization', rows: [
-      ['image', '当前主题', 'Windows 11 深色 · 极光', 'info'],
-      ['sun', '主题色', '切换主题强调色', 'select', 'accentName', '默认蓝', ACCENTS.map(a => a.name)],
-      ['moon', '深色模式', '此复刻使用固定 Win11 深色主题；浅色模式未提供', 'info']
+      ['image', '当前主题', 'Windows 11 深色', 'info'],
+      ['sun', '主题色', '切换主题强调色', 'select', 'accentName', '默认蓝', ACCENTS.map(a => a.name)]
     ] },
     lockscreen: { title: '锁屏界面', parent: 'personalization', rows: [
       ['lock', '立即锁定', '锁定电脑并显示锁屏界面', 'button', 'lockNow', '锁定'],
@@ -1795,7 +1794,7 @@
         html = `<div class="set-title">个性化</div>
           <div class="set-group">
             ${row('image', '背景', '背景图像、颜色、幻灯片放映', 'background', `<span class="val">${Wallpaper.current().name}</span>`)}
-            ${row('sun', '颜色', '主题色、透明效果、深色模式', 'colors', `<span class="val">深色 · ${ACCENT.name}</span>`)}
+            ${row('sun', '颜色', '主题色、透明效果', 'colors', `<span class="val">${ACCENT.name}</span>`)}
             ${row('grid', '主题', '安装、创建、管理', 'theme')}
             ${row('lock', '锁屏界面', '锁屏界面应用、背景、动画', 'lockscreen')}
             ${row('list', '任务栏', '任务栏行为、系统托盘图标', 'taskbar')}

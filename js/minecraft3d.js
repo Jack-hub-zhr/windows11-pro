@@ -156,8 +156,19 @@
       this.biomeNoise = new Noise(seed ^ 0x9e3779b9);
       this.chunks = new Map();
       this.edits = edits || new Map();
+      this.editTop = new Map();
+      for (const [k, v] of this.edits) {
+        if (!v) continue;
+        const [x, y, z] = k.split(',').map(Number);
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) this.noteEditTop(x, y, z);
+      }
       this.heightCache = new Map();
       this.treeCache = new Map();
+    }
+    noteEditTop(x, y, z) {
+      const k = key2(x, z);
+      const cur = this.editTop.get(k);
+      if (cur === undefined || y > cur) this.editTop.set(k, y);
     }
     height(x, z) {
       const k = key2(x, z);
@@ -237,6 +248,7 @@
       const before = this.get(x, y, z);
       if (before === id) return false;
       this.edits.set(key3(x, y, z), id);
+      if (id !== 0) this.noteEditTop(x, y, z);
       return true;
     }
     surfaceY(x, z) {
@@ -437,6 +449,7 @@
     updatePlayer(dt) {
       const p = this.player;
       if (this.dead) return;
+      const wasGround = p.onGround;
       const forward = (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0) - (this.keys.KeyS || this.keys.ArrowDown ? 1 : 0) - this.touchMove.y;
       const strafe = (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0) - (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0) + this.touchMove.x;
       const len = Math.hypot(forward, strafe);
@@ -455,7 +468,7 @@
       if (p.flying) {
         p.vy += (((jump ? 6.5 : 0) - (this.keys.ShiftLeft || this.keys.ShiftRight || this.touchDown ? 6.5 : 0)) - p.vy) * Math.min(1, 12 * dt);
       } else {
-        if (jump && p.onGround) { p.vy = 7.4; p.onGround = false; this.touchJump = false; }
+        if (jump && wasGround) { p.vy = 7.4; p.onGround = false; this.touchJump = false; }
         p.vy = Math.max(-28, p.vy - 21.5 * dt);
       }
       this.moveAxis('y', p.vy * dt);
@@ -522,7 +535,8 @@
         const x = x0 + lx, z = z0 + lz;
         const h = this.world.height(x, z);
         const treeH = this.world.treeAt(x, z);
-        const maxY = Math.min(HEIGHT - 1, Math.max(h + (treeH ? treeH + 2 : 0), SEA + 1));
+        const editTop = this.world.editTop.get(key2(x, z));
+        const maxY = Math.min(HEIGHT - 1, Math.max(h + (treeH ? treeH + 2 : 0), SEA + 1, editTop === undefined ? 0 : editTop));
         for (let y = 0; y <= maxY; y++) {
           const id = get(x, y, z);
           if (!id) continue;
