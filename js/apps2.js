@@ -1598,631 +1598,753 @@ console.log('formatTime(125) =', formatTime(125));
   }
 
   /* ==========================================================================
-     Minecraft 启动器 + 2D 方块世界
+     Minecraft 1.21.4（网页重制版）
+     单版本：启动器只保留 1.21.4；游戏只保留 3D 世界，移除旧 2D 兼容版本与多版本列表。
      ========================================================================== */
-  const MC_VERSIONS = [
-    { v: '1.21.4', note: '最新版本：新增铜傀儡与深板岩洞穴群。' },
-    { v: '1.20.4', note: '长期支持版本：樱花林与考古系统。' },
-    { v: '1.19.4', note: '荒野更新：红树林与深暗之域。' },
-    { v: '1.16.5', note: '下界更新：下界合金与玄武岩三角洲。' }
-  ];
-  const MC_BLOCKS = {
-    1: { name: '草方块', col: '#8a5a3a', top: '#5fb24a' },
-    2: { name: '泥土', col: '#8a5a3a' },
-    3: { name: '石头', col: '#7d8087' },
-    4: { name: '木头', col: '#6b4a2b' },
-    5: { name: '树叶', col: '#2f7d3a' },
-    6: { name: '砖块', col: '#b0503f' },
-    7: { name: '玻璃', col: '#a8d8ea' },
-    8: { name: '沙子', col: '#d9c68a' },
-    9: { name: '基岩', col: '#2b2d31' },
-    10: { name: '煤矿石', col: '#5b5e64' }
+  const MC_VERSION = (window.Minecraft3D && Minecraft3D.MC_VERSION) || '1.21.4';
+  const MC_WORLDS_KEY = 'win11-mc-worlds-v2';
+  const MC_LAUNCHER_KEY = 'win11-mc-launcher-v2';
+  const mcWorldTypeName = t => t === 'flat' ? '超平坦' : t === 'islands' ? '群岛' : '默认';
+  const mcPlaytimeText = sec => {
+    sec = Math.max(0, Math.floor(sec || 0));
+    if (sec < 60) return `${sec} 秒`;
+    if (sec < 3600) return `${Math.floor(sec / 60)} 分钟`;
+    return `${Math.floor(sec / 3600)} 小时 ${Math.floor((sec % 3600) / 60)} 分`;
   };
-  const MC_HOT = [1, 2, 3, 4, 5, 6, 7, 8];
-  const mixHex = (a, b, k) => {
-    const pa = [1, 3, 5].map(i => parseInt(a.slice(i, i + 2), 16));
-    const pb = [1, 3, 5].map(i => parseInt(b.slice(i, i + 2), 16));
-    return `rgb(${pa.map((v, i) => Math.round(v + (pb[i] - v) * k)).join(',')})`;
+  const mcReadWorlds = () => {
+    try { const list = JSON.parse(localStorage.getItem(MC_WORLDS_KEY) || '[]'); return Array.isArray(list) ? list : []; }
+    catch (_) { return []; }
+  };
+  const mcDefaultCfg = () => ({
+    worldType: 'default',
+    dist: matchMedia('(pointer: coarse)').matches ? 4 : 6,
+    diff: '普通',
+    mode: '生存',
+    seed: String(Math.floor(Math.random() * 900000000) + 100000000)
+  });
+  const mcLoadCfg = () => {
+    const base = mcDefaultCfg();
+    try {
+      const raw = JSON.parse(localStorage.getItem(MC_LAUNCHER_KEY) || 'null');
+      if (raw && typeof raw === 'object') {
+        if (['default', 'flat', 'islands'].includes(raw.worldType)) base.worldType = raw.worldType;
+        if (Number.isFinite(+raw.dist)) base.dist = clamp(+raw.dist, 2, 12);
+        if (['和平', '简单', '普通', '困难'].includes(raw.diff)) base.diff = raw.diff;
+        if (['生存', '创造'].includes(raw.mode)) base.mode = raw.mode;
+        if (raw.seed != null && String(raw.seed).trim()) base.seed = String(raw.seed).trim();
+      }
+    } catch (_) {}
+    return base;
+  };
+  const mcSaveCfg = cfg => { try { localStorage.setItem(MC_LAUNCHER_KEY, JSON.stringify(cfg)); } catch (_) {} };
+  const mcIconURL = id => {
+    try { return (window.Minecraft3D && Minecraft3D.iconDataURL(id)) || ''; } catch (_) { return ''; }
+  };
+  const mcIconHTML = (id, cls) => {
+    const url = mcIconURL(id);
+    return `<span class="mc-icn ${cls || ''}" style="background-image:url(${url})"></span>`;
+  };
+  const mcItemStackHTML = (stack, opts) => {
+    if (!stack || !stack.id) return '';
+    const it = window.Minecraft3D && Minecraft3D.ITEMS[stack.id];
+    if (!it) return '';
+    const url = mcIconURL(stack.id);
+    const o = opts || {};
+    let extra = '';
+    if (it.tool) {
+      const max = it.tool.durability || 1;
+      const pct = clamp(stack.count / max, 0, 1) * 100;
+      extra = `<span class="mc-durability"><i style="width:${pct.toFixed(1)}%"></i></span>`;
+    } else if (!o.hideCount && (stack.count > 1 || o.alwaysCount)) {
+      extra = `<span class="mc-count">${stack.count}</span>`;
+    }
+    return `<span class="mc-islot-icon" style="background-image:url(${url})"></span>${extra}`;
+  };
+
+  const MC_HEART_PATTERN = ['0110110', '1111111', '1111111', '0111110', '0011100', '0001000'];
+  const MC_HUNGER_PATTERN = ['00011110', '00111111', '01111111', '01111111', '00111111', '00011110', '00111000', '01110000', '01100000'];
+  const mcPixelIconCache = {};
+  const mcPixelIconSVG = (kind, state) => {
+    const key = kind + state;
+    if (mcPixelIconCache[key]) return mcPixelIconCache[key];
+    const rows = kind === 'heart' ? MC_HEART_PATTERN : MC_HUNGER_PATTERN;
+    const w = rows[0].length, h = rows.length;
+    const full = kind === 'heart' ? '#e53935' : '#c47a3d';
+    const dark = kind === 'heart' ? '#3a1414' : '#3a2414';
+    const light = kind === 'heart' ? '#ff7b6f' : '#e8b06a';
+    let rects = '';
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (rows[y][x] !== '1') continue;
+      let col = dark;
+      if (state === 2) col = (y < 2 && x < w / 2) ? light : full;
+      else if (state === 1) col = x < Math.floor(w / 2) ? full : dark;
+      rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="${col}"/>`;
+    }
+    const svg = `<svg class="mc-status-ic" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges" aria-hidden="true">${rects}</svg>`;
+    mcPixelIconCache[key] = svg;
+    return svg;
   };
 
   function createMinecraft() {
-    const cfg = { ver: MC_VERSIONS[0].v, dist: 5, diff: '普通', mode: '生存', seed: String(Math.floor(Math.random() * 900000000) + 100000000) };
+    const cfg = mcLoadCfg();
     return WM.create({
-      appId: 'minecraft', title: 'Minecraft 启动器', icon: 'gamepad', width: 920, height: 600, minWidth: 640, minHeight: 430,
-      content: `<div class="mc">
-        <div class="mc-side">
-          <div class="mc-side-h">版本</div>
-          <div class="mc-vers"></div>
-        </div>
-        <div class="mc-main">
-          <div class="mc-hero">
-            <div class="mc-logo">MINECRAFT</div>
-            <div class="mc-sub"></div>
-            <button class="btn accent mc-launch">${Icon.glyph('play')}启动</button>
+      appId: 'minecraft', title: 'Minecraft 启动器', icon: 'gamepad', width: 960, height: 630, minWidth: 640, minHeight: 450,
+      content: `<div class="mc-launcher">
+        <div class="mc-l-top">
+          <div class="mc-l-brand">
+            <div class="mc-l-logo"><span>MINECRAFT</span></div>
+            <div class="mc-l-ver">JAVA EDITION · <b>${MC_VERSION}</b> · 单版本</div>
           </div>
-          <div class="mc-set">
-            <div class="mc-row"><div class="tx"><div class="t">渲染距离</div><div class="s">决定可见区块数量，数值越高越消耗性能</div></div>
-              <div class="ctl"><input type="range" class="w11 mc-dist" min="2" max="16" step="1" value="8" aria-label="渲染距离"><span class="mc-distv">8 区块</span></div></div>
-            <div class="mc-row"><div class="tx"><div class="t">难度</div><div class="s">影响怪物伤害与饥饿速度</div></div>
-              <div class="ctl mc-seg" data-k="diff"><button data-v="和平">和平</button><button data-v="简单">简单</button><button data-v="普通">普通</button><button data-v="困难">困难</button></div></div>
-            <div class="mc-row"><div class="tx"><div class="t">游戏模式</div><div class="s">生存模式受重力影响，创造模式可以自由飞行</div></div>
-              <div class="ctl mc-seg" data-k="mode"><button data-v="生存">生存</button><button data-v="创造">创造</button></div></div>
-            <div class="mc-row"><div class="tx"><div class="t">世界种子</div><div class="s">相同的种子会生成相同的地形</div></div>
-              <div class="ctl"><div class="textbox mc-seed"><input value="${cfg.seed}" spellcheck="false" aria-label="世界种子"></div></div></div>
-          </div>
+          <button class="mc-mbtn mc-mbtn-primary mc-l-play" data-a="play">开始游戏</button>
         </div>
+        <div class="mc-l-body">
+          <section class="mc-l-col mc-l-worlds">
+            <div class="mc-l-h">继续游戏</div>
+            <div class="mc-l-world-list"></div>
+          </section>
+          <section class="mc-l-col mc-l-new">
+            <div class="mc-l-h">创建新世界</div>
+            <div class="mc-l-form">
+              <div class="mc-l-row">
+                <div class="mc-l-tx"><b>世界类型</b><span>默认会生成群系、洞穴与结构；超平坦适合建造</span></div>
+                <div class="mc-l-seg mc-l-worldtype" data-k="worldType">
+                  <button data-v="default">默认</button><button data-v="flat">超平坦</button><button data-v="islands">群岛</button>
+                </div>
+              </div>
+              <div class="mc-l-row">
+                <div class="mc-l-tx"><b>游戏模式</b><span>生存包含生命、饥饿、合成与怪物；创造可飞行并无限放置</span></div>
+                <div class="mc-l-seg" data-k="mode"><button data-v="生存">生存</button><button data-v="创造">创造</button></div>
+              </div>
+              <div class="mc-l-row">
+                <div class="mc-l-tx"><b>难度</b><span>影响怪物伤害与刷新；和平模式不生成敌对生物</span></div>
+                <div class="mc-l-seg" data-k="diff"><button data-v="和平">和平</button><button data-v="简单">简单</button><button data-v="普通">普通</button><button data-v="困难">困难</button></div>
+              </div>
+              <div class="mc-l-row">
+                <div class="mc-l-tx"><b>渲染距离</b><span>同时加载的区块范围，越高越消耗性能（2–12）</span></div>
+                <div class="mc-l-range"><input type="range" class="w11 mc-l-dist" min="2" max="12" step="1" value="${cfg.dist}" aria-label="渲染距离"><span class="mc-l-distv">${cfg.dist} 区块</span></div>
+              </div>
+              <div class="mc-l-row">
+                <div class="mc-l-tx"><b>世界种子</b><span>相同种子 + 相同世界类型会生成相同地形</span></div>
+                <div class="mc-l-seed"><div class="textbox"><input class="mc-l-seed-in" value="${esc(cfg.seed)}" spellcheck="false" aria-label="世界种子"></div><button class="mc-mbtn mc-mbtn-small" data-a="rand-seed">随机</button></div>
+              </div>
+            </div>
+            <button class="mc-mbtn mc-mbtn-primary mc-l-create" data-a="play">创建并进入世界</button>
+          </section>
+        </div>
+        <div class="mc-l-foot">网页重制演示版 · 非官方 Minecraft · 版本 ${MC_VERSION} · 所有纹理与音效均由程序生成</div>
       </div>`,
       onMount(w, root) {
         const q = s => root.querySelector(s);
-        const vers = q('.mc-vers'), sub = q('.mc-sub'), dist = q('.mc-dist'), distv = q('.mc-distv');
-        const renderVers = () => {
-          vers.innerHTML = MC_VERSIONS.map(v => `<div class="mc-ver ${v.v === cfg.ver ? 'sel' : ''}" data-v="${v.v}"><div class="t">${v.v}</div><div class="s">${esc(v.note)}</div></div>`).join('');
-          const cur = MC_VERSIONS.find(v => v.v === cfg.ver);
-          sub.textContent = `版本 ${cur.v} · ${cfg.mode}模式 · 难度 ${cfg.diff} · 渲染距离 ${cfg.dist} 区块 · 种子 ${cfg.seed || '随机'}`;
+        const listEl = q('.mc-l-world-list');
+        const syncSeg = () => root.querySelectorAll('.mc-l-seg').forEach(seg => [...seg.children].forEach(b => b.classList.toggle('on', b.dataset.v === cfg[seg.dataset.k])));
+        const renderWorlds = () => {
+          const list = mcReadWorlds();
+          if (!list.length) {
+            listEl.innerHTML = `<div class="mc-l-empty"><div class="mc-l-empty-ic">${mcIconHTML(1)}</div><b>创建你的第一个世界</b><span>在右侧设置种子与模式，点击“创建并进入世界”开始冒险。</span></div>`;
+            return;
+          }
+          listEl.innerHTML = list.map(entry => {
+            const mode = entry.mode === '创造' ? '创造' : '生存';
+            const wt = mcWorldTypeName(entry.worldType);
+            const date = entry.lastPlayed ? new Date(entry.lastPlayed) : null;
+            const when = date ? `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` : '';
+            return `<div class="mc-l-world" data-key="${esc(entry.key)}">
+              <div class="mc-l-world-ic">${mcIconHTML(1)}</div>
+              <div class="mc-l-world-tx">
+                <div class="mc-l-world-name" data-a="world-copy" data-seed="${esc(entry.seed)}" title="点击复制种子">种子 ${esc(entry.seed)} <span class="mc-l-copy">复制</span></div>
+                <div class="mc-l-world-meta">${esc(wt)} · ${mode} · ${esc(entry.diff || '普通')} · ${esc(entry.biome || '平原')}</div>
+                <div class="mc-l-world-sub">${mcPlaytimeText(entry.playtime)}${when ? ' · ' + when : ''}</div>
+              </div>
+              <div class="mc-l-world-acts">
+                <button class="mc-mbtn mc-mbtn-small" data-a="world-play">进入</button>
+                <button class="mc-mbtn mc-mbtn-small mc-mbtn-danger" data-a="world-del">删除</button>
+              </div>
+            </div>`;
+          }).join('');
         };
-        const syncSeg = () => root.querySelectorAll('.mc-seg').forEach(seg => [...seg.children].forEach(b => b.classList.toggle('on', b.dataset.v === cfg[seg.dataset.k])));
-        vers.addEventListener('click', e => { const v = e.target.closest('.mc-ver'); if (!v) return; cfg.ver = v.dataset.v; renderVers(); });
-        q('.mc-set').addEventListener('click', e => {
-          const b = e.target.closest('.mc-seg button');
-          if (!b) return;
-          cfg[b.parentElement.dataset.k] = b.dataset.v;
-          syncSeg(); renderVers();
+        const launch = (override) => {
+          if (window.Minecraft3D == null) { Shell.toast && Shell.toast('Minecraft', '3D 引擎未加载，请刷新页面重试。'); return; }
+          const launchCfg = Object.assign({}, cfg, override || {});
+          if (!String(launchCfg.seed || '').trim()) launchCfg.seed = String(Math.floor(Math.random() * 900000000) + 100000000);
+          mcSaveCfg(cfg);
+          WM.close(w, true);
+          openMinecraftGame(launchCfg);
+        };
+        root.querySelector('.mc-l-seg[data-k="worldType"]');
+        root.addEventListener('click', e => {
+          const segBtn = e.target.closest('.mc-l-seg button');
+          if (segBtn) {
+            const k = segBtn.parentElement.dataset.k;
+            cfg[k] = segBtn.dataset.v;
+            if (k === 'mode' && cfg.mode === '创造' && cfg.diff === '和平') cfg.diff = '普通';
+            mcSaveCfg(cfg);
+            syncSeg(); return;
+          }
+          const a = e.target.closest('[data-a]');
+          if (!a) return;
+          const act = a.dataset.a;
+          if (act === 'rand-seed') {
+            cfg.seed = String(Math.floor(Math.random() * 900000000) + 100000000);
+            q('.mc-l-seed-in').value = cfg.seed; mcSaveCfg(cfg); return;
+          }
+          if (act === 'play') { launch(); return; }
+          if (act === 'world-play') {
+            const card = e.target.closest('.mc-l-world');
+            const entry = mcReadWorlds().find(x => x.key === card.dataset.key);
+            if (entry) launch({ seed: entry.seed, worldType: entry.worldType, mode: entry.mode, diff: entry.diff });
+            return;
+          }
+          if (act === 'world-del') {
+            const card = e.target.closest('.mc-l-world');
+            if (!card) return;
+            const key = card.dataset.key;
+            if (a.dataset.confirm !== '1') {
+              a.dataset.confirm = '1'; a.textContent = '确认删除';
+              setTimeout(() => { if (a.isConnected) { a.dataset.confirm = ''; a.textContent = '删除'; } }, 3000);
+              return;
+            }
+            try { localStorage.removeItem(key); } catch (_) {}
+            const next = mcReadWorlds().filter(x => x.key !== key);
+            try { localStorage.setItem(MC_WORLDS_KEY, JSON.stringify(next)); } catch (_) {}
+            renderWorlds();
+            return;
+          }
+          if (act === 'world-copy') {
+            const seedText = a.dataset.seed || '';
+            const done = () => Shell.toast && Shell.toast('Minecraft 启动器', `已复制种子 ${seedText}`);
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(seedText).then(done, () => {});
+            else done();
+            return;
+          }
         });
-        dist.addEventListener('input', () => { cfg.dist = +dist.value; distv.textContent = cfg.dist + ' 区块'; setRange(dist); renderVers(); });
-        q('.mc-seed input').addEventListener('input', e => { cfg.seed = e.target.value; renderVers(); });
-        q('.mc-launch').addEventListener('click', () => openMinecraftGame({ ...cfg }));
-        setRange(dist);
-        syncSeg();
-        renderVers();
+        const dist = q('.mc-l-dist'), distv = q('.mc-l-distv');
+        dist.addEventListener('input', () => {
+          cfg.dist = clamp(+dist.value, 2, 12);
+          distv.textContent = cfg.dist + ' 区块';
+          setRange(dist); mcSaveCfg(cfg);
+        });
+        q('.mc-l-seed-in').addEventListener('input', e => { cfg.seed = e.target.value; mcSaveCfg({ ...cfg }); });
+        setRange(dist); syncSeg(); renderWorlds();
       }
     });
   }
 
   function openMinecraftGame(cfg) {
-    if (!window.Minecraft3D || !window.THREE) return openMinecraft2DGame(cfg);
-    let game = null, disposed = false, resetArmed = false, resetTimer = 0, lastHud = 0;
-    const hot = Minecraft3D.HOT.map(id => ({ id }));
-    const w = WM.create({
-      appId: 'minecraft-game', title: 'Minecraft 3D · 无限世界', icon: 'gamepad', width: 1180, height: 760, minWidth: 480, minHeight: 360,
+    if (!window.Minecraft3D || !window.THREE) {
+      if (Shell && Shell.toast) Shell.toast('Minecraft', '3D 引擎加载失败，请刷新页面。');
+      return null;
+    }
+    const version = MC_VERSION;
+    return WM.create({
+      appId: 'minecraft-game', title: `Minecraft ${version}`, icon: 'gamepad', width: 1180, height: 760, minWidth: 560, minHeight: 420,
       content: `<div class="mc-game mc3d-game">
         <div class="mc3d-stage">
-          <div class="mc3d-loading">正在生成无限世界的第一片地形…</div>
-          <div class="mc3d-hud">
-            <div class="mc3d-hud-l"><span class="mc3d-pos">正在生成地形</span><span class="mc3d-fps"></span></div>
-            <div class="mc3d-hud-r">
-              <button class="btn" data-a="daynight">${Icon.glyph('moon')}<span>夜晚</span></button>
-              <button class="btn" data-a="save">${Icon.glyph('save')}<span>保存</span></button>
-              <button class="btn" data-a="pause">${Icon.glyph('pause')}<span>暂停</span></button>
-              <button class="btn" data-a="reset">${Icon.glyph('refresh')}<span>重置</span></button>
+          <div class="mc-loading">
+            <div class="mc-loading-logo">MINECRAFT</div>
+            <div class="mc-loading-sub">JAVA EDITION ${version}</div>
+            <div class="mc-loading-bar"><i></i></div>
+            <div class="mc-loading-txt">正在生成世界… 种子 ${esc(cfg.seed)}</div>
+          </div>
+          <div class="mc-hud">
+            <div class="mc-debug" hidden></div>
+            <div class="mc-crosshair" aria-hidden="true"></div>
+            <div class="mc-hurt"></div>
+            <div class="mc-water-overlay"></div>
+            <div class="mc-bottom">
+              <div class="mc-item-name"></div>
+              <div class="mc-status-row">
+                <div class="mc-hearts"></div>
+                <div class="mc-hunger"></div>
+              </div>
+              <div class="mc-xp"><i></i><span class="mc-xp-level"></span></div>
+              <div class="mc-hotbar"></div>
             </div>
           </div>
-          <div class="mc3d-cross" aria-hidden="true"></div>
-          <div class="mc3d-target"></div>
-          <div class="mc-note"></div>
-          <div class="mc3d-help">WASD 移动 · 空格跳跃 · 鼠标左键挖掘 / 右键放置 · 滚轮或 1–8 切换 · Esc 暂停${cfg.mode === '创造' ? ' · F 飞行' : ''}</div>
-          <div class="mc3d-touch">
-            <div class="mc3d-stick" aria-label="移动摇杆"><div class="mc3d-knob"></div></div>
-            <div class="mc3d-actions">
-              <button data-touch="break" aria-label="挖掘方块">⛏</button>
-              <button data-touch="place" aria-label="放置方块">▣</button>
-              <button data-touch="jump" class="jump" aria-label="跳跃">↑</button>
+          <div class="mc-touch">
+            <div class="mc-touch-stick" aria-label="移动摇杆"><i class="mc-touch-knob"></i></div>
+            <div class="mc-touch-btns">
+              <button data-touch="break" aria-label="挖掘 / 攻击">⛏</button>
+              <button data-touch="place" aria-label="放置 / 使用">▣</button>
+              <button data-touch="jump" class="mc-touch-jump" aria-label="跳跃">↑</button>
               ${cfg.mode === '创造' ? '<button data-touch="down" aria-label="向下飞">↓</button>' : ''}
+              <button data-touch="inventory" class="mc-touch-inv" aria-label="打开物品栏">▦</button>
+            </div>
+            <button class="mc-touch-pause" data-touch="pause" aria-label="暂停">Ⅱ</button>
+          </div>
+          <div class="mc-overlay mc-start" hidden>
+            <div class="mc-start-logo"><span>MINECRAFT</span></div>
+            <div class="mc-start-ver">JAVA EDITION · ${version}</div>
+            <div class="mc-start-info">种子 ${esc(cfg.seed)} · ${esc(mcWorldTypeName(cfg.worldType))} · ${esc(cfg.mode)} · ${esc(cfg.diff)}</div>
+            <button class="mc-mbtn mc-mbtn-primary mc-start-btn" data-a="enter">进入世界</button>
+            <div class="mc-start-tip">${matchMedia('(pointer: coarse)').matches ? '左侧摇杆移动 · 拖动屏幕转视角 · 右侧按钮挖掘、放置与跳跃' : '点击后鼠标将锁定在画面中 · WASD 移动 · 空格跳跃 · 左键挖掘/攻击 · 右键放置/使用 · E 打开背包 · Esc 暂停'}</div>
+          </div>
+          <div class="mc-overlay mc-pause" hidden>
+            <div class="mc-gui-panel mc-pause-panel">
+              <h2>游戏菜单</h2>
+              <button class="mc-mbtn mc-gui-btn" data-a="resume">回到游戏</button>
+              <button class="mc-mbtn mc-gui-btn" data-a="save">保存世界</button>
+              <button class="mc-mbtn mc-gui-btn" data-a="options">选项…</button>
+              <button class="mc-mbtn mc-gui-btn" data-a="quit">保存并退出</button>
+            </div>
+            <div class="mc-gui-panel mc-options-panel" hidden>
+              <h2>选项</h2>
+              <div class="mc-opt-row"><label>渲染距离</label><input type="range" min="2" max="12" step="1" value="${clamp(+cfg.dist || 6, 2, 12)}" data-opt="dist"><span class="mc-opt-v">${clamp(+cfg.dist || 6, 2, 12)} 区块</span></div>
+              <div class="mc-opt-row"><label>鼠标灵敏度</label><input type="range" min="30" max="220" step="5" value="100" data-opt="sens"><span class="mc-opt-v">100%</span></div>
+              <div class="mc-opt-row"><label>视野 FOV</label><input type="range" min="55" max="105" step="1" value="70" data-opt="fov"><span class="mc-opt-v">70°</span></div>
+              <div class="mc-opt-row"><label>音效音量</label><input type="range" min="0" max="100" step="5" value="55" data-opt="vol"><span class="mc-opt-v">55%</span></div>
+              <button class="mc-mbtn mc-gui-btn" data-a="options-done">完成</button>
             </div>
           </div>
-          <div class="mc-pause mc3d-pause">
-            <div class="mc-pause-card">
-              <div class="mc-pause-t">进入 3D 世界</div>
-              <div class="mc-pause-s">无限随机地形 · 河流、雪山、森林与矿藏<br>相同种子会生成相同世界；你的修改会自动保存</div>
-              <button class="btn accent" data-a="resume">${Icon.glyph('play')}<span>进入世界</span></button>
-              <button class="btn mc3d-fallback" hidden>使用兼容 2D 模式</button>
+          <div class="mc-overlay mc-inventory" hidden>
+            <div class="mc-gui-panel mc-inv-panel">
+              <div class="mc-gui-head"><span class="mc-gui-title"></span><button class="mc-gui-x" data-a="closeinv" aria-label="关闭">×</button></div>
+              <div class="mc-gui-body"></div>
+            </div>
+            <div class="mc-gui-cursor" hidden></div>
+          </div>
+          <div class="mc-overlay mc-furnace" hidden>
+            <div class="mc-gui-panel mc-furnace-panel">
+              <div class="mc-gui-head"><span class="mc-gui-title">熔炉</span><button class="mc-gui-x" data-a="closeinv" aria-label="关闭">×</button></div>
+              <div class="mc-furnace-body"></div>
+            </div>
+            <div class="mc-gui-cursor" hidden></div>
+          </div>
+          <div class="mc-overlay mc-death" hidden>
+            <div class="mc-gui-panel mc-death-panel">
+              <h2>你死了！</h2>
+              <p>你的物品掉落在了死亡地点。</p>
+              <button class="mc-mbtn mc-mbtn-primary mc-gui-btn" data-a="respawn">重生</button>
+              <button class="mc-mbtn mc-gui-btn" data-a="quit">保存并退出</button>
             </div>
           </div>
+          <div class="mc-note"></div>
         </div>
-        <div class="mc-hot mc3d-hot">${hot.map((b, i) => {
-          const t = Minecraft3D.TYPES[b.id];
-          const color = ['#63a843', '#865a3b', '#7d838b', '#6b4a2b', '#33763a', '#a95343', '#a8dce8', '#d8c58b'][i];
-          return `<button class="mc-slot ${i === 0 ? 'sel' : ''}" data-i="${i}" aria-label="${t.name}">
-            <span class="mc-sw" style="background:${color}"></span><span class="mc-nm">${t.name}</span><span class="mc-ct"></span><span class="mc-key">${i + 1}</span>
-          </button>`;
-        }).join('')}</div>
       </div>`,
       onMount(w, root) {
         const q = s => root.querySelector(s);
-        const stage = q('.mc3d-stage'), pauseEl = q('.mc3d-pause'), loading = q('.mc3d-loading');
-        const noteEl = q('.mc-note'), posEl = q('.mc3d-pos'), fpsEl = q('.mc3d-fps');
-        let noteTimer = 0;
+        const stage = q('.mc3d-stage'), loading = q('.mc-loading');
+        const startEl = q('.mc-start'), pauseEl = q('.mc-pause'), optionsEl = q('.mc-options-panel'), invEl = q('.mc-inventory'), furnaceEl = q('.mc-furnace'), deathEl = q('.mc-death');
+        const hotbarEl = q('.mc-hotbar'), heartsEl = q('.mc-hearts'), hungerEl = q('.mc-hunger');
+        const xpFill = q('.mc-xp i'), xpLevel = q('.mc-xp-level');
+        const itemNameEl = q('.mc-item-name'), noteEl = q('.mc-note'), debugEl = q('.mc-debug');
+        const hurtEl = q('.mc-hurt'), waterEl = q('.mc-water-overlay');
+        const pausePanel = q('.mc-pause-panel');
+        let game = null, disposed = false, noteTimer = 0;
+        let invCursor = null, invPointer = { x: 0, y: 0 };
+        let lastHud = 0, lastDebug = 0, lastFurnace = 0;
+
         const note = text => {
-          noteEl.textContent = text; noteEl.classList.add('show');
-          clearTimeout(noteTimer); noteTimer = setTimeout(() => noteEl.classList.remove('show'), 1900);
+          if (!text) return;
+          noteEl.textContent = text;
+          noteEl.classList.add('show');
+          clearTimeout(noteTimer);
+          noteTimer = setTimeout(() => noteEl.classList.remove('show'), 2200);
         };
-        const syncHot = () => {
+        const cursorEls = () => [q('.mc-inventory .mc-gui-cursor'), q('.mc-furnace .mc-gui-cursor')].filter(Boolean);
+        const updateCursor = () => {
+          cursorEls().forEach(el => {
+            const ov = el.parentElement;
+            if (!invCursor || ov.hidden) { el.hidden = true; return; }
+            el.hidden = false;
+            el.innerHTML = mcItemStackHTML(invCursor, { alwaysCount: true });
+            const r = ov.getBoundingClientRect();
+            el.style.left = Math.max(4, invPointer.x - r.left + 10) + 'px';
+            el.style.top = Math.max(4, invPointer.y - r.top + 10) + 'px';
+          });
+        };
+        const renderHotbar = () => {
           if (!game) return;
-          root.querySelectorAll('.mc-slot').forEach((b, i) => {
-            const item = game.inventory[i];
-            b.classList.toggle('sel', i === game.slot);
-            const ct = b.querySelector('.mc-ct');
-            const value = item.count === Infinity ? '∞' : item.count;
-            if (ct.textContent !== String(value)) ct.textContent = value;
-          });
-        };
-        const syncPause = paused => {
-          pauseEl.hidden = !paused;
-          const b = q('[data-a="pause"] span');
-          if (b) b.textContent = paused ? '继续' : '暂停';
-        };
-        const frameHud = () => {
-          const now = performance.now();
-          if (now - lastHud < 180 || !game) return;
-          lastHud = now;
-          const p = game.player;
-          posEl.textContent = `XYZ ${Math.floor(p.x)} / ${Math.floor(p.y)} / ${Math.floor(p.z)} · ${game.world.chunks.size} 区块`;
-          fpsEl.textContent = `${game.fps} FPS · ${cfg.mode} · ${game.creative && p.flying ? '飞行' : '步行'}`;
-        };
-        const pauseFromWM = () => {
-          if (!game || disposed) return;
-          if (w.minimized || WM.active() !== w) {
-            if (!game.paused) game.setPaused(true);
+          const cells = [];
+          for (let i = 0; i < 9; i++) {
+            const s = game.inventory[i];
+            cells.push(`<button class="mc-hslot ${i === game.slot ? 'sel' : ''}" data-hslot="${i}" aria-label="快捷栏 ${i + 1}">${mcItemStackHTML(s, { hideCount: game.creative })}</button>`);
           }
+          hotbarEl.innerHTML = cells.join('');
         };
-        const unsubWM = WM.onChange(pauseFromWM);
-        const bindTouch = api => {
-          const stick = q('.mc3d-stick'), knob = q('.mc3d-knob');
-          let stickId = null;
-          const moveStick = e => {
-            const r = stick.getBoundingClientRect();
-            let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
-            const len = Math.hypot(dx, dy), max = r.width * .34;
-            if (len > max) { dx = dx / len * max; dy = dy / len * max; }
-            knob.style.transform = `translate(${dx}px,${dy}px)`;
-            api.move(dx / max, dy / max);
+        const renderStatus = () => {
+          if (!game) return;
+          const hp = Math.ceil(game.health), hunger = Math.ceil(game.hunger);
+          heartsEl.innerHTML = Array.from({ length: 10 }, (_, i) => { const v = hp - i * 2; return mcPixelIconSVG('heart', v >= 2 ? 2 : v > 0 ? 1 : 0); }).join('');
+          hungerEl.innerHTML = Array.from({ length: 10 }, (_, i) => { const v = hunger - i * 2; return mcPixelIconSVG('hunger', v >= 2 ? 2 : v > 0 ? 1 : 0); }).join('');
+          xpFill.style.width = `${Math.round((game.xpProgress || 0) * 100)}%`;
+          xpLevel.textContent = game.level > 0 ? String(game.level) : '';
+        };
+        const slotBtn = (stack, attrs, cls) => `<button class="mc-islot ${cls || ''}" ${attrs}>${mcItemStackHTML(stack)}</button>`;
+        const afterInvChange = () => {
+          if (!game) return;
+          game.rebuildHeld();
+          renderHotbar(); renderStatus();
+          if (game.screen === 'inventory' || game.screen === 'crafting') renderInventory();
+          else if (game.screen === 'furnace') renderFurnace();
+          updateCursor();
+        };
+        const renderInventory = () => {
+          if (!game) return;
+          const crafting = game.screen === 'crafting';
+          const size = crafting ? 3 : 2;
+          const grid = game.craftingGrid || Array(size * size).fill(null);
+          const res = Minecraft3D.matchRecipe(grid, size);
+          q('.mc-inv-panel .mc-gui-title').textContent = crafting ? '工作台' : '物品栏';
+          const body = q('.mc-inv-panel .mc-gui-body');
+          const main = Array.from({ length: 27 }, (_, j) => { const i = 9 + j; return slotBtn(game.inventory[i], `data-inv="${i}"`); }).join('');
+          const hot = Array.from({ length: 9 }, (_, i) => slotBtn(game.inventory[i], `data-inv="${i}"`)).join('');
+          const craft = Array.from({ length: size * size }, (_, i) => slotBtn(grid[i], `data-craft="${i}"`)).join('');
+          const recipes = Minecraft3D.RECIPES.map((r, idx) => {
+            const allowed = !r.needsTable || crafting;
+            let can = allowed;
+            if (can) {
+              const need = game.recipeIngredients(r);
+              for (const [id, n] of need) { if (game.countItem(id) < n) { can = false; break; } }
+            }
+            const name = Minecraft3D.ITEMS[r.result.id]?.name || '';
+            return `<button class="mc-recipe ${can ? 'can' : ''}" data-recipe="${idx}" ${allowed ? '' : 'disabled'} title="${esc(name)}${allowed ? '' : '（需要工作台）'}">${mcIconHTML(r.result.id)}${r.result.count > 1 ? `<b>${r.result.count}</b>` : ''}</button>`;
+          }).join('');
+          const creative = game.creative ? `<div class="mc-inv-label">创造物品栏 <span class="mc-inv-hint">点击物品再放入快捷栏</span></div>
+            <div class="mc-creative-grid">${Object.keys(Minecraft3D.ITEMS).sort((a, b) => a - b).map(id => `<button class="mc-recipe" data-creative="${id}" title="${esc(Minecraft3D.ITEMS[id].name)}">${mcIconHTML(+id)}</button>`).join('')}</div>` : '';
+          body.innerHTML = `<div class="mc-inv-left">
+            <div class="mc-inv-label">物品栏</div>
+            <div class="mc-grid mc-inv-grid-9">${main}</div>
+            <div class="mc-inv-label mc-inv-hotlabel">快捷栏</div>
+            <div class="mc-grid mc-inv-grid-9 mc-inv-hotgrid">${hot}</div>
+          </div>
+          <div class="mc-inv-right">
+            <div class="mc-inv-label">${crafting ? '合成 · 3×3' : '合成 · 2×2'}</div>
+            <div class="mc-craft-row">
+              <div class="mc-grid mc-craft-grid cols-${size}">${craft}</div>
+              <span class="mc-craft-arrow">➜</span>
+              <div class="mc-craft-out">${slotBtn(res ? { id: res.id, count: res.count } : null, 'data-cresult="1"', 'mc-result')}</div>
+            </div>
+            <div class="mc-inv-label">配方书 <span class="mc-inv-hint">点击可直接合成</span></div>
+            <div class="mc-recipe-grid">${recipes}</div>
+            ${creative}
+          </div>`;
+          updateCursor();
+        };
+        const renderFurnace = () => {
+          if (!game) return;
+          const st = game.furnaceState();
+          if (!st) return;
+          const body = q('.mc-furnace-panel .mc-furnace-body');
+          const burnPct = st.burnMax ? clamp(st.burn / st.burnMax * 100, 0, 100) : 0;
+          const cookPct = clamp(st.cook / 8 * 100, 0, 100);
+          const fslot = (s, f) => `<button class="mc-islot" data-f="${f}">${mcItemStackHTML(s, { alwaysCount: true })}</button>`;
+          const main = Array.from({ length: 27 }, (_, j) => { const i = 9 + j; return slotBtn(game.inventory[i], `data-inv="${i}"`); }).join('');
+          const hot = Array.from({ length: 9 }, (_, i) => slotBtn(game.inventory[i], `data-inv="${i}"`)).join('');
+          body.innerHTML = `<div class="mc-furnace-top">
+            <div class="mc-furnace-col">
+              <div class="mc-furnace-label">原料</div>${fslot(st.input, 'input')}
+              <div class="mc-burn-bar"><i style="width:${burnPct.toFixed(1)}%"></i></div>
+              <div class="mc-furnace-label">燃料</div>${fslot(st.fuel, 'fuel')}
+            </div>
+            <div class="mc-craft-arrow">➜</div>
+            <div class="mc-furnace-col">
+              <div class="mc-cook-bar"><i style="width:${cookPct.toFixed(1)}%"></i></div>
+              <div class="mc-furnace-label">产物</div>${fslot(st.output, 'output')}
+            </div>
+          </div>
+          <div class="mc-inv-label">物品栏</div>
+          <div class="mc-grid mc-inv-grid-9">${main}</div>
+          <div class="mc-inv-label">快捷栏</div>
+          <div class="mc-grid mc-inv-grid-9">${hot}</div>`;
+          updateCursor();
+        };
+        const getSlotRef = el => {
+          if (el.dataset.inv !== undefined) {
+            const i = +el.dataset.inv;
+            return { get: () => game.inventory[i], set: s => { game.inventory[i] = s; } };
+          }
+          if (el.dataset.craft !== undefined) {
+            const i = +el.dataset.craft;
+            return { get: () => (game.craftingGrid ? game.craftingGrid[i] : null), set: s => { if (game.craftingGrid) game.craftingGrid[i] = s; } };
+          }
+          if (el.dataset.f !== undefined) {
+            const st = game.furnaceState();
+            if (!st) return null;
+            const f = el.dataset.f;
+            return { get: () => st[f], set: s => { st[f] = s; }, field: f };
+          }
+          return null;
+        };
+        const craftFromGrid = () => {
+          if (!game) return;
+          const size = game.screen === 'crafting' ? 3 : 2;
+          const grid = game.craftingGrid || [];
+          const res = Minecraft3D.matchRecipe(grid, size);
+          if (!res) return;
+          const max = (Minecraft3D.ITEMS[res.id] && Minecraft3D.ITEMS[res.id].stack) || 64;
+          if (invCursor && (invCursor.id !== res.id || invCursor.count + res.count > max)) return;
+          for (let i = 0; i < grid.length; i++) {
+            const s = grid[i]; if (!s) continue;
+            s.count--;
+            if (s.count <= 0) grid[i] = null;
+          }
+          if (invCursor) invCursor.count += res.count;
+          else invCursor = { id: res.id, count: res.count };
+          game.audio && game.audio.craft && game.audio.craft();
+          afterInvChange();
+        };
+        const handleSlotClick = (el, right, e) => {
+          if (!game) return;
+          invPointer = { x: e.clientX != null ? e.clientX : invPointer.x, y: e.clientY != null ? e.clientY : invPointer.y };
+          if (el.dataset.cresult !== undefined) { craftFromGrid(); return; }
+          if (el.dataset.creative !== undefined) {
+            const id = +el.dataset.creative;
+            const it = Minecraft3D.ITEMS[id];
+            invCursor = { id, count: it && it.tool ? 1 : ((it && it.stack) || 64) };
+            afterInvChange(); return;
+          }
+          if (el.dataset.recipe !== undefined) {
+            const r = Minecraft3D.RECIPES[+el.dataset.recipe];
+            if (!r || el.disabled) return;
+            if (r.needsTable && game.screen !== 'crafting') { note('这个配方需要工作台（3×3）'); return; }
+            if (game.craftRecipe(r)) { afterInvChange(); }
+            else note('材料不足');
+            return;
+          }
+          if (!el.dataset.inv && !el.dataset.craft && !el.dataset.f) return;
+          const ref = getSlotRef(el);
+          if (!ref) return;
+          if (ref.field === 'output' && invCursor) return;
+          const cur = ref.get();
+          const max = id => (Minecraft3D.ITEMS[id] && Minecraft3D.ITEMS[id].stack) || 64;
+          if (invCursor) {
+            if (!cur) ref.set({ id: invCursor.id, count: invCursor.count });
+            else if (cur.id === invCursor.id && cur.count < max(cur.id)) {
+              const add = Math.min(max(cur.id) - cur.count, invCursor.count);
+              cur.count += add; invCursor.count -= add;
+              if (invCursor.count <= 0) invCursor = null;
+            } else {
+              const tmp = { id: cur.id, count: cur.count };
+              ref.set({ id: invCursor.id, count: invCursor.count });
+              invCursor = tmp;
+            }
+          } else if (cur) {
+            if (right && cur.count > 1) {
+              const take = Math.ceil(cur.count / 2);
+              invCursor = { id: cur.id, count: take };
+              cur.count -= take;
+            } else {
+              invCursor = { id: cur.id, count: cur.count };
+              ref.set(null);
+            }
+          }
+          afterInvChange();
+        };
+        const syncOptions = () => {
+          if (!game) return;
+          const setOpt = (opt, val, label) => {
+            const inp = q(`[data-opt="${opt}"]`);
+            if (!inp) return;
+            inp.value = val;
+            setRange(inp);
+            const lb = inp.parentElement.querySelector('.mc-opt-v');
+            if (lb) lb.textContent = label;
           };
-          stick.addEventListener('pointerdown', e => {
-            e.preventDefault(); e.stopPropagation(); stickId = e.pointerId; stick.setPointerCapture?.(e.pointerId); moveStick(e);
-          });
-          stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
-          const end = e => {
-            if (e.pointerId !== stickId) return;
-            stickId = null; knob.style.transform = ''; api.move(0, 0);
-          };
-          stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
-          root.querySelectorAll('[data-touch]').forEach(b => {
-            const type = b.dataset.touch;
-            b.addEventListener('pointerdown', e => {
-              e.preventDefault(); e.stopPropagation(); b.setPointerCapture?.(e.pointerId);
-              if (type === 'break') api.break();
-              else if (type === 'place') api.place();
+          setOpt('dist', game.renderDistance, game.renderDistance + ' 区块');
+          setOpt('sens', Math.round(game.sensitivity * 100), Math.round(game.sensitivity * 100) + '%');
+          setOpt('fov', game.fovBase, game.fovBase + '°');
+          setOpt('vol', Math.round(game.audio.volume * 100), Math.round(game.audio.volume * 100) + '%');
+        };
+        const syncOverlay = screen => {
+          if (!game) return;
+          startEl.hidden = screen !== 'start';
+          pauseEl.hidden = screen !== 'pause';
+          invEl.hidden = !(screen === 'inventory' || screen === 'crafting');
+          furnaceEl.hidden = screen !== 'furnace';
+          deathEl.hidden = screen !== 'death';
+          pauseEl.classList.remove('show-options');
+          optionsEl.hidden = false;
+          stage.classList.toggle('playing', screen === null);
+          stage.classList.toggle('creative', !!game.creative);
+          if (screen !== 'inventory' && screen !== 'crafting' && screen !== 'furnace') invCursor = null;
+          renderHotbar(); renderStatus(); updateCursor();
+          if (screen === 'inventory' || screen === 'crafting') renderInventory();
+          if (screen === 'furnace') renderFurnace();
+        };
+        const bindTouchApi = api => {
+          const stick = q('.mc-touch-stick'), knob = q('.mc-touch-knob');
+          if (stick) {
+            let stickId = null;
+            const moveStick = e => {
+              const r = stick.getBoundingClientRect();
+              let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+              const len = Math.hypot(dx, dy), max = r.width * .34;
+              if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+              knob.style.transform = `translate(${dx}px,${dy}px)`;
+              api.move(dx / max, dy / max);
+            };
+            stick.addEventListener('pointerdown', e => {
+              e.preventDefault(); e.stopPropagation(); stickId = e.pointerId;
+              stick.setPointerCapture && stick.setPointerCapture(e.pointerId); moveStick(e);
+            });
+            stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
+            const end = e => {
+              if (e.pointerId !== stickId) return;
+              stickId = null; knob.style.transform = ''; api.move(0, 0);
+            };
+            stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
+          }
+          root.querySelectorAll('[data-touch]').forEach(btn => {
+            const type = btn.dataset.touch;
+            btn.addEventListener('pointerdown', e => {
+              e.preventDefault(); e.stopPropagation();
+              if (type === 'inventory') { if (game && game.screen === null) game.openInventory(false); return; }
+              if (type === 'pause') { if (game && game.screen === null) game.setPaused(true); return; }
+              btn.setPointerCapture && btn.setPointerCapture(e.pointerId);
+              btn.classList.add('down');
+              if (type === 'break') api.break(true);
+              else if (type === 'place') api.place(true);
               else if (type === 'jump') api.jump(true);
               else if (type === 'down') api.down(true);
-              b.classList.add('down');
             });
             const up = () => {
-              b.classList.remove('down');
-              if (type === 'jump') api.jump(false);
-              if (type === 'down') api.down(false);
+              btn.classList.remove('down');
+              if (type === 'break') api.break(false);
+              else if (type === 'place') api.place(false);
+              else if (type === 'jump') api.jump(false);
+              else if (type === 'down') api.down(false);
             };
-            b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+            btn.addEventListener('pointerup', up);
+            btn.addEventListener('pointercancel', up);
+            btn.addEventListener('lostpointercapture', up);
           });
         };
-        const boot = () => {
+        const onFrame = () => {
+          if (!game) return;
+          const now = performance.now();
+          hurtEl.style.opacity = game.hurtFlash > 0 ? Math.min(.55, game.hurtFlash * .55).toFixed(2) : '0';
+          stage.classList.toggle('underwater', !!game.underwater);
+          const heldStack = game.inventory[game.slot];
+          const heldItem = heldStack ? Minecraft3D.ITEMS[heldStack.id] : null;
+          if (heldItem && game.slotNameTimer > 0) {
+            if (itemNameEl.textContent !== heldItem.name) itemNameEl.textContent = heldItem.name;
+            itemNameEl.classList.add('show');
+          } else itemNameEl.classList.remove('show');
+          if (game.debug) {
+            debugEl.hidden = false;
+            if (now - lastDebug > 200) {
+              lastDebug = now;
+              const d = game.getDebug();
+              const total = Math.floor(((6 * 60 + d.time * 24 * 60) % 1440));
+              const hh = String(Math.floor(total / 60)).padStart(2, '0'), mm = String(total % 60).padStart(2, '0');
+              debugEl.innerHTML = `Minecraft ${version}（网页重制版）<br>${d.fps} fps · 区块 ${d.chunksBuilt}/${d.chunks} · 生物 ${d.mobs} · 掉落物 ${d.drops}<br>XYZ: ${d.x.toFixed(2)} / ${d.y.toFixed(2)} / ${d.z.toFixed(2)}<br>区块: ${d.cx} ${d.cz} · 朝向: ${d.facing}<br>生物群系: ${d.biome}<br>时间: ${hh}:${mm} · ${d.day ? '白天' : '夜晚'}`;
+            }
+          } else debugEl.hidden = true;
+          if (now - lastHud > 140) {
+            lastHud = now;
+            renderStatus();
+            if (invCursor) updateCursor();
+          }
+          if (game.screen === 'furnace' && now - lastFurnace > 450) {
+            lastFurnace = now;
+            renderFurnace();
+          }
+        };
+        root.addEventListener('pointermove', e => {
+          invPointer = { x: e.clientX, y: e.clientY };
+          if (invCursor) updateCursor();
+        });
+        root.addEventListener('click', e => {
+          if (!game) return;
+          const touchBtn = e.target.closest('[data-touch]');
+          if (touchBtn) return;
+          const a = e.target.closest('[data-a]');
+          if (a) {
+            const act = a.dataset.a;
+            if (act === 'enter') { game.start(); return; }
+            if (act === 'resume') { game.closeScreen(); return; }
+            if (act === 'save') {
+              game.save();
+              note(game.saveError ? '浏览器存储不可用，本次世界仅在当前会话保留' : '世界已保存');
+              return;
+            }
+            if (act === 'options') { syncOptions(); pauseEl.classList.add('show-options'); return; }
+            if (act === 'options-done') { pauseEl.classList.remove('show-options'); return; }
+            if (act === 'quit') { WM.close(w); return; }
+            if (act === 'closeinv') { game.closeScreen(); return; }
+            if (act === 'respawn') { game.respawn(); return; }
+          }
+          const hs = e.target.closest('[data-hslot]');
+          if (hs) {
+            game.selectSlot(+hs.dataset.hslot);
+            return;
+          }
+          if (invEl.hidden && furnaceEl.hidden) return;
+          const slotEl = e.target.closest('[data-inv],[data-craft],[data-cresult],[data-creative],[data-recipe],[data-f]');
+          if (slotEl) {
+            e.preventDefault();
+            handleSlotClick(slotEl, false, e);
+          }
+        });
+        root.addEventListener('contextmenu', e => {
+          if (!game) return;
+          if (invEl.hidden && furnaceEl.hidden) return;
+          const slotEl = e.target.closest('[data-inv],[data-craft],[data-cresult],[data-f]');
+          if (!slotEl) return;
+          e.preventDefault();
+          handleSlotClick(slotEl, true, e);
+        });
+        root.addEventListener('input', e => {
+          if (!game) return;
+          const inp = e.target.closest('[data-opt]');
+          if (!inp) return;
+          const opt = inp.dataset.opt, v = +inp.value;
+          const label = inp.parentElement.querySelector('.mc-opt-v');
+          if (opt === 'dist') { game.setRenderDistance(v); if (label) label.textContent = v + ' 区块'; }
+          else if (opt === 'sens') { game.setSensitivity(v / 100); if (label) label.textContent = v + '%'; }
+          else if (opt === 'fov') { game.setFov(v); if (label) label.textContent = v + '°'; }
+          else if (opt === 'vol') { game.setVolume(v / 100); if (label) label.textContent = v + '%'; }
+        });
+        const unsubWM = WM.onChange(() => {
+          if (!game || disposed) return;
+          if (w.minimized || WM.active() !== w) game.handleFocusLost();
+        });
+        const bootTimer = setTimeout(() => {
           if (disposed) return;
           try {
             game = new Minecraft3D.Game(stage, {
-              ...cfg,
+              seed: cfg.seed, worldType: cfg.worldType, dist: cfg.dist, diff: cfg.diff, mode: cfg.mode,
               isActive: () => alive(w) && !w.minimized && WM.active() === w,
-              onChange: syncHot,
-              onFrame: frameHud,
-              onNote: note,
-              onPause: syncPause,
               onFocus: () => WM.focus(w),
-              bindTouch,
+              bindTouch: bindTouchApi,
+              onScreen: syncOverlay,
+              onInventory: () => {
+                if (!game) return;
+                renderHotbar(); renderStatus();
+                if (game.screen === 'inventory' || game.screen === 'crafting') renderInventory();
+                else if (game.screen === 'furnace') renderFurnace();
+                updateCursor();
+              },
+              onVitals: renderStatus,
+              onNote: note,
               onAchievement: kind => {
                 if (kind === 'place') unlockAchievement('a4');
-                if (kind === 'break' && game.broken >= 20) unlockAchievement('a5');
+                if (kind === 'break' && game && game.broken >= 20) unlockAchievement('a5');
                 if (kind === 'night') unlockAchievement('a6');
-              }
+              },
+              onDebug: v => { debugEl.hidden = !v; },
+              onFrame
             });
             w.meta.mc3d = game;
             loading.hidden = true;
-            syncHot(); syncPause(true);
-            if (matchMedia('(pointer: coarse)').matches) q('.mc3d-help').textContent = '左侧摇杆移动 · 右侧滑动视角 · 点按场景挖掘 · ▣ 放置方块 · ↑ 跳跃';
+            syncOverlay('start');
+            syncOptions();
+            renderHotbar(); renderStatus();
           } catch (err) {
-            loading.textContent = '3D 渲染初始化失败，可切换到兼容 2D 模式。';
-            q('.mc3d-fallback').hidden = false;
-            console.error('Minecraft 3D init failed', err);
+            console.error('Minecraft init failed', err);
+            const txt = loading.querySelector('.mc-loading-txt');
+            if (txt) txt.textContent = '3D 渲染初始化失败：请确认浏览器支持 WebGL 后刷新重试。';
+            const bar = loading.querySelector('.mc-loading-bar');
+            if (bar) bar.classList.add('error');
           }
-        };
-        setTimeout(boot, 40);
-        q('.mc-hot').addEventListener('click', e => {
-          const b = e.target.closest('.mc-slot'); if (b && game) game.selectSlot(+b.dataset.i);
-        });
-        q('.mc3d-hud-r').addEventListener('click', e => {
-          const b = e.target.closest('[data-a]'); if (!b || !game) return;
-          const a = b.dataset.a;
-          if (a === 'pause') game.setPaused(!game.paused);
-          else if (a === 'resume') game.start();
-          else if (a === 'daynight') { game.toggleNight(); note(game.nightTarget ? '夜幕降临' : '天亮了'); }
-          else if (a === 'save') { game.save(); note(game.saveError ? '浏览器存储不可用，本次修改仅在当前页面保留' : '世界与玩家位置已保存'); }
-          else if (a === 'reset') {
-            if (!resetArmed) {
-              resetArmed = true; b.querySelector('span').textContent = '确认重置';
-              clearTimeout(resetTimer); resetTimer = setTimeout(() => { resetArmed = false; b.querySelector('span').textContent = '重置'; }, 3500);
-              note('再次点击“确认重置”将清除本种子的本地修改');
-            } else {
-              resetArmed = false; game.resetWorld(); syncHot(); note('世界已重置');
-            }
-          }
-        });
-        pauseEl.addEventListener('click', e => {
-          if (e.target.closest('[data-a="resume"]') && game) game.start();
-        });
-        q('.mc3d-fallback').addEventListener('click', () => {
-          WM.close(w, true); openMinecraft2DGame(cfg);
-        });
+        }, 50);
         w.onClose = () => {
-          disposed = true; clearTimeout(noteTimer); clearTimeout(resetTimer); unsubWM();
-          if (game) game.close();
-        };
-      }
-    });
-    return w;
-  }
-
-  function openMinecraft2DGame(cfg) {
-    const TS = 26, WW = 180, HH = 54;
-    let tiles = new Uint8Array(WW * HH);
-    const at = (x, y) => (x < 0 || y < 0 || x >= WW || y >= HH ? 9 : tiles[y * WW + x]);
-    const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < WW && y < HH) tiles[y * WW + x] = v; };
-    const cl = cleaner();
-    const keys = { left: false, right: false, up: false, down: false };
-    const p = { x: 30, y: 10, vx: 0, vy: 0, w: 0.6, h: 1.75, onGround: false, face: 1 };
-    const hot = MC_HOT.map(id => ({ id, n: cfg.mode === '创造' ? Infinity : 32 }));
-    let slot = 0, mode = 'break', night = 0, nightTarget = 0, paused = false, raf = 0, last = 0, noteTimer = 0, hover = null, cam = { x: 0, y: 0 };
-    let placed = 0, broken = 0;
-
-    const gen = () => {
-      const r = rnd(hashStr(cfg.seed || 'seed') + 3);
-      const ph = [r() * 6.28, r() * 6.28, r() * 6.28];
-      tiles = new Uint8Array(WW * HH);
-      for (let x = 0; x < WW; x++) {
-        const hgt = Math.round(30 + Math.sin(x * 0.045 + ph[0]) * 5 + Math.sin(x * 0.11 + ph[1]) * 2.4 + Math.sin(x * 0.23 + ph[2]) * 1.1);
-        for (let y = 0; y < HH; y++) {
-          let t = 0;
-          if (y === HH - 1) t = 9;
-          else if (y > hgt) t = (y > hgt + 3 && r() < 0.06) ? 10 : 3;
-          else if (y === hgt) t = 1;
-          else if (y > hgt - 4) t = 2;
-          tiles[y * WW + x] = t;
-        }
-      }
-      for (let x = 6; x < WW - 6; x++) {
-        if (r() >= 0.1) continue;
-        let y = 0;
-        while (y < HH && tiles[y * WW + x] !== 1) y++;
-        if (y < 3 || at(x, y - 1) !== 0) continue;
-        const th = 4 + Math.floor(r() * 2);
-        for (let k = 1; k <= th; k++) set(x, y - k, 4);
-        for (let dx = -2; dx <= 2; dx++) {
-          for (let dy = -2; dy <= 1; dy++) {
-            if (Math.abs(dx) + Math.abs(dy) > 3) continue;
-            if (at(x + dx, y - th + dy) === 0) set(x + dx, y - th + dy, 5);
-          }
-        }
-        x += 3;
-      }
-      let sy = 0;
-      while (sy < HH && at(30, sy) !== 1) sy++;
-      p.x = 30; p.y = sy - p.h - 0.01; p.vx = 0; p.vy = 0;
-      /* 整平出生区域，避免玩家一出生就被山坡或树木卡住 */
-      for (let tx = 26; tx <= 34; tx++) {
-        for (let ty = 0; ty < sy; ty++) set(tx, ty, 0);
-        set(tx, sy, 1);
-        for (let ty = sy + 1; ty <= sy + 3; ty++) if (at(tx, ty) === 0) set(tx, ty, 2);
-      }
-    };
-    const solid = (tx, ty) => at(tx, ty) !== 0;
-    const collides = (x, y) => {
-      const x0 = Math.floor(x), x1 = Math.floor(x + p.w - 0.001);
-      const y0 = Math.floor(y), y1 = Math.floor(y + p.h - 0.001);
-      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (solid(tx, ty)) return true;
-      return false;
-    };
-    const step = dt => {
-      const creative = cfg.mode === '创造';
-      const ax = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-      if (ax) { p.vx += ax * 36 * dt; p.face = ax; } else p.vx *= Math.pow(0.0012, dt);
-      p.vx = clamp(p.vx, -7, 7);
-      if (creative) {
-        p.vy = keys.up ? -7 : keys.down ? 7 : 0;
-      } else {
-        p.vy += 30 * dt * (keys.down ? 2.2 : 1);
-        if (keys.up && p.onGround) { p.vy = -10.4; p.onGround = false; }
-        p.vy = Math.min(p.vy, 32);
-      }
-      let nx = p.x + p.vx * dt;
-      if (collides(nx, p.y)) {
-        nx = p.vx > 0 ? Math.floor(nx + p.w - 0.001) - p.w : Math.floor(nx) + 1;
-        if (collides(nx, p.y)) nx = p.x;
-        p.vx = 0;
-      }
-      p.x = nx;
-      let ny = p.y + p.vy * dt;
-      p.onGround = false;
-      if (collides(p.x, ny)) {
-        if (p.vy > 0) { ny = Math.floor(ny + p.h - 0.001) - p.h; p.onGround = true; }
-        else ny = Math.floor(ny) + 1;
-        if (collides(p.x, ny)) ny = p.y;
-        p.vy = 0;
-      }
-      p.y = ny;
-      night += (nightTarget - night) * Math.min(1, dt * 3);
-    };
-    const drawTile = (c, t, x, y) => {
-      const b = MC_BLOCKS[t];
-      if (!b) return;
-      if (t === 7) {
-        c.fillStyle = 'rgba(168,216,234,.26)'; c.fillRect(x, y, TS, TS);
-        c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, TS - 2, TS - 2);
-        return;
-      }
-      c.fillStyle = b.col; c.fillRect(x, y, TS, TS);
-      if (t === 1) { c.fillStyle = b.top; c.fillRect(x, y, TS, 7); }
-      else if (t === 4) { c.fillStyle = 'rgba(0,0,0,.22)'; c.fillRect(x + 6, y, 3, TS); c.fillRect(x + 16, y, 3, TS); }
-      else if (t === 5) { c.fillStyle = 'rgba(0,0,0,.2)'; for (let i = 0; i < 4; i++) c.fillRect(x + 3 + ((i * 7) % 18), y + 3 + ((i * 11) % 18), 4, 4); }
-      else if (t === 6) {
-        c.fillStyle = 'rgba(255,255,255,.28)';
-        c.fillRect(x, y + 8, TS, 2); c.fillRect(x, y + 17, TS, 2);
-        c.fillRect(x + 12, y, 2, 8); c.fillRect(x + 6, y + 10, 2, 7); c.fillRect(x + 18, y + 10, 2, 7); c.fillRect(x + 12, y + 19, 2, 7);
-      } else if (t === 3) { c.fillStyle = 'rgba(0,0,0,.14)'; c.fillRect(x + 5, y + 6, 5, 4); c.fillRect(x + 15, y + 15, 6, 4); }
-      else if (t === 10) { c.fillStyle = '#16181b'; for (let i = 0; i < 4; i++) c.fillRect(x + 3 + ((i * 9) % 18), y + 4 + ((i * 13) % 17), 5, 5); }
-      else if (t === 8) { c.fillStyle = 'rgba(0,0,0,.12)'; for (let i = 0; i < 4; i++) c.fillRect(x + 2 + ((i * 7) % 20), y + 3 + ((i * 11) % 19), 3, 3); }
-      else if (t === 9) { c.fillStyle = 'rgba(255,255,255,.1)'; for (let i = 0; i < 4; i++) c.fillRect(x + 2 + ((i * 7) % 20), y + 2 + ((i * 5) % 20), 5, 5); }
-      else if (t === 2) { c.fillStyle = 'rgba(0,0,0,.14)'; c.fillRect(x + 4, y + 9, 5, 4); c.fillRect(x + 16, y + 16, 5, 4); }
-      c.fillStyle = 'rgba(0,0,0,.2)'; c.fillRect(x, y + TS - 2, TS, 2); c.fillRect(x + TS - 2, y, 2, TS);
-    };
-    const draw = () => {
-      const f = fit(cv);
-      if (!f) return;
-      const { c, W: cw, H: ch } = f;
-      const sky = c.createLinearGradient(0, 0, 0, ch);
-      sky.addColorStop(0, mixHex('#3f8fe0', '#050914', night));
-      sky.addColorStop(1, mixHex('#bfe6ff', '#131d3a', night));
-      c.fillStyle = sky; c.fillRect(0, 0, cw, ch);
-      /* 太阳 / 月亮 / 星星 */
-      const sx = cw * 0.78, sy = ch * 0.16;
-      if (night < 0.5) { c.fillStyle = `rgba(255,236,150,${(1 - night * 2).toFixed(2)})`; c.beginPath(); c.arc(sx, sy, 26, 0, 6.28); c.fill(); }
-      else { c.fillStyle = `rgba(220,230,255,${((night - 0.5) * 2).toFixed(2)})`; c.beginPath(); c.arc(sx, sy, 20, 0, 6.28); c.fill(); }
-      if (night > 0.2) {
-        c.fillStyle = `rgba(255,255,255,${((night - 0.2) * 1.1).toFixed(2)})`;
-        for (let i = 0; i < 40; i++) c.fillRect((i * 97) % cw, (i * 53) % (ch * 0.6), 2, 2);
-      }
-      for (let i = 0; i < 4; i++) {
-        const cx = (((i * 340 + last * 0.02) % (cw + 300)) + (cw + 300)) % (cw + 300) - 150;
-        c.fillStyle = `rgba(255,255,255,${(0.75 - night * 0.5).toFixed(2)})`;
-        c.beginPath();
-        if (c.roundRect) c.roundRect(cx, ch * (0.08 + i * 0.07), 120, 22, 11); else c.rect(cx, ch * (0.08 + i * 0.07), 120, 22);
-        c.fill();
-      }
-      cam.x = clamp(p.x + p.w / 2 - cw / 2 / TS, 0, Math.max(0, WW - cw / TS));
-      cam.y = clamp(p.y + p.h / 2 - ch / 2 / TS, 0, Math.max(0, HH - ch / TS));
-      const x0 = Math.max(0, Math.floor(cam.x)), x1 = Math.min(WW - 1, Math.floor(cam.x + cw / TS) + 1);
-      const y0 = Math.max(0, Math.floor(cam.y)), y1 = Math.min(HH - 1, Math.floor(cam.y + ch / TS) + 1);
-      const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2, viewR = cfg.dist * 2;
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) {
-          if (Math.hypot(x + 0.5 - pcx, y + 0.5 - pcy) > viewR) continue;
-          const t = tiles[y * WW + x];
-          if (t) drawTile(c, t, Math.round((x - cam.x) * TS), Math.round((y - cam.y) * TS));
-        }
-      }
-      const vg = c.createRadialGradient((pcx - cam.x) * TS, (pcy - cam.y) * TS, viewR * TS * 0.68, (pcx - cam.x) * TS, (pcy - cam.y) * TS, viewR * TS);
-      vg.addColorStop(0, 'rgba(4,8,16,0)'); vg.addColorStop(1, 'rgba(4,8,16,.72)');
-      c.fillStyle = vg; c.fillRect(0, 0, cw, ch);
-      /* 悬停方块 */
-      if (hover) {
-        c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 2;
-        c.strokeRect(Math.round((hover[0] - cam.x) * TS) + 1, Math.round((hover[1] - cam.y) * TS) + 1, TS - 2, TS - 2);
-      }
-      /* 玩家 */
-      const px = Math.round((p.x - cam.x) * TS), py = Math.round((p.y - cam.y) * TS);
-      const pw = Math.round(p.w * TS), phh = Math.round(p.h * TS);
-      c.fillStyle = '#3b6fd4'; c.fillRect(px, py + phh * 0.42, pw, phh * 0.38);
-      c.fillStyle = '#5b4636'; c.fillRect(px, py + phh * 0.8, pw, phh * 0.2);
-      c.fillStyle = '#e8b98f'; c.fillRect(px - 1, py, pw + 2, phh * 0.42);
-      c.fillStyle = '#3a2a1c'; c.fillRect(px - 1, py, pw + 2, phh * 0.12);
-      c.fillStyle = '#1b1b1b';
-      c.fillRect(p.face > 0 ? px + pw - 5 : px + 2, py + phh * 0.2, 3, 4);
-      if (night > 0.02) { c.fillStyle = `rgba(4,8,30,${(night * 0.5).toFixed(3)})`; c.fillRect(0, 0, cw, ch); }
-    };
-
-    let cv, hotEl, noteEl, hudPos, hudClock, hudMode, modeBtn, dayBtn, pauseBtn, pauseEl;
-    return WM.create({
-      appId: 'minecraft-game', title: 'MINECRAFT', icon: 'gamepad', width: 1000, height: 640, minWidth: 660, minHeight: 460,
-      content: `<div class="mc-game">
-        <div class="mc-stage">
-          <canvas></canvas>
-          <div class="mc-hud">
-            <div class="mc-hud-l"><span class="mc-pos"></span><span class="mc-clock"></span><span class="mc-stat2"></span></div>
-            <div class="mc-hud-r">
-              <button class="btn" data-a="daynight">${Icon.glyph('moon')}切换昼夜</button>
-              <button class="btn" data-a="mode">${Icon.glyph('brush')}模式：破坏</button>
-              <button class="btn" data-a="pause">${Icon.glyph('pause')}暂停</button>
-              <button class="btn" data-a="reset">${Icon.glyph('refresh')}重置世界</button>
-            </div>
-          </div>
-          <div class="mc-note"></div>
-          <div class="mc-pause" hidden>
-            <div class="mc-pause-card">
-              <div class="mc-pause-t">游戏已暂停</div>
-              <div class="mc-pause-s">按 Esc 或点击“继续游戏”返回世界</div>
-              <button class="btn accent" data-a="resume">${Icon.glyph('play')}继续游戏</button>
-            </div>
-          </div>
-          <div class="mc-pad" aria-label="触摸移动控制">
-            <button class="mc-move" data-k="left" aria-label="向左移动">${Icon.glyph('chevron-left')}</button>
-            <button class="mc-move" data-k="up" aria-label="跳跃或向上飞">${Icon.glyph('chevron-up')}</button>
-            <button class="mc-move" data-k="down" aria-label="向下">${Icon.glyph('chevron-down')}</button>
-            <button class="mc-move" data-k="right" aria-label="向右移动">${Icon.glyph('chevron-right')}</button>
-          </div>
-        </div>
-        <div class="mc-hot"></div>
-      </div>`,
-      onMount(w, root) {
-        const q = s => root.querySelector(s);
-        cv = q('.mc-stage canvas'); hotEl = q('.mc-hot'); noteEl = q('.mc-note');
-        const pad = q('.mc-pad');
-        hudPos = q('.mc-pos'); hudClock = q('.mc-clock'); hudMode = q('.mc-stat2');
-        modeBtn = q('[data-a="mode"]'); dayBtn = q('[data-a="daynight"]');
-        pauseBtn = q('[data-a="pause"]'); pauseEl = q('.mc-pause');
-
-        const note = t => {
-          noteEl.textContent = t;
-          noteEl.classList.add('show');
+          disposed = true;
+          clearTimeout(bootTimer);
           clearTimeout(noteTimer);
-          noteTimer = setTimeout(() => noteEl.classList.remove('show'), 1600);
+          unsubWM && unsubWM();
+          if (game) { const g = game; game = null; try { g.close(); } catch (_) {} }
         };
-        const renderHot = () => {
-          hotEl.innerHTML = hot.map((b, i) => `<button class="mc-slot ${i === slot ? 'sel' : ''}" data-i="${i}">
-            <span class="mc-sw" style="background:${MC_BLOCKS[b.id].top || MC_BLOCKS[b.id].col}"></span>
-            <span class="mc-nm">${MC_BLOCKS[b.id].name}</span>
-            <span class="mc-ct">${b.n === Infinity ? '∞' : b.n}</span>
-            <span class="mc-key">${i + 1}</span>
-          </button>`).join('');
-        };
-        const setPaused = v => {
-          paused = v;
-          Object.keys(keys).forEach(k => { keys[k] = false; });
-          pad.querySelectorAll('.mc-move.down').forEach(b => b.classList.remove('down'));
-          hover = null;
-          pauseEl.hidden = !paused;
-          last = 0;
-          syncHud();
-        };
-        const syncHud = () => {
-          const pos = `坐标 X ${Math.floor(p.x)} · Y ${Math.floor(HH - p.y - p.h)}`;
-          if (hudPos.textContent !== pos) hudPos.textContent = pos;
-          const clock = nightTarget ? '夜晚' : '白天';
-          if (hudClock.textContent !== clock) hudClock.textContent = clock;
-          const stats = `${cfg.mode} · 难度 ${cfg.diff} · 放置 ${placed} · 破坏 ${broken}`;
-          if (hudMode.textContent !== stats) hudMode.textContent = stats;
-          const mk = mode === 'break' ? '模式：破坏' : '模式：放置';
-          if (modeBtn.dataset.k !== mk) { modeBtn.dataset.k = mk; modeBtn.innerHTML = Icon.glyph('brush') + mk; }
-          const dk = nightTarget ? '切换到白天' : '切换到夜晚';
-          if (dayBtn.dataset.k !== dk) { dayBtn.dataset.k = dk; dayBtn.innerHTML = Icon.glyph(nightTarget ? 'sun' : 'moon') + dk; }
-          const pk = paused ? '继续' : '暂停';
-          if (pauseBtn.dataset.k !== pk) { pauseBtn.dataset.k = pk; pauseBtn.innerHTML = Icon.glyph(paused ? 'play' : 'pause') + pk; }
-        };
-        const tileAt = e => {
-          const r = cv.getBoundingClientRect();
-          return [Math.floor((e.clientX - r.left) / TS + cam.x), Math.floor((e.clientY - r.top) / TS + cam.y)];
-        };
-        const reach = (tx, ty) => Math.hypot(tx + 0.5 - (p.x + p.w / 2), ty + 0.5 - (p.y + p.h / 2)) <= 6;
-        const inRenderDistance = (tx, ty) => Math.hypot(tx + 0.5 - p.x, ty + 0.5 - p.y) <= cfg.dist * 2;
-
-        cv.addEventListener('pointermove', e => { const t = tileAt(e); hover = reach(t[0], t[1]) && inRenderDistance(t[0], t[1]) ? t : null; });
-        cv.addEventListener('pointerleave', () => { hover = null; });
-        cv.addEventListener('contextmenu', e => e.preventDefault());
-        cv.addEventListener('pointerdown', e => {
-          if (paused) return;
-          const [tx, ty] = tileAt(e);
-          if (tx < 0 || ty < 0 || tx >= WW || ty >= HH) return;
-          if (!reach(tx, ty) || !inRenderDistance(tx, ty)) { note('距离太远，够不到那个方块'); return; }
-          const creative = cfg.mode === '创造';
-          const placing = e.button === 2 || mode === 'place';
-          if (placing) {
-            if (at(tx, ty) !== 0) { note('那里已经有方块了'); return; }
-            const b = hot[slot];
-            if (!creative && b.n <= 0) { note(`${MC_BLOCKS[b.id].name}已经用完`); return; }
-            if (tx + 1 > p.x && tx < p.x + p.w && ty + 1 > p.y && ty < p.y + p.h) { note('不能把方块放在自己身上'); return; }
-            set(tx, ty, b.id);
-            if (!creative) b.n--;
-            placed++;
-            unlockAchievement('a4');
-            note(`放置了${MC_BLOCKS[b.id].name}`);
-          } else {
-            const cur = at(tx, ty);
-            if (cur === 0) return;
-            if (cur === 9) { note('基岩无法破坏'); return; }
-            set(tx, ty, 0);
-            broken++;
-            if (broken >= 20) unlockAchievement('a5');
-            const hb = hot.find(x => x.id === cur);
-            if (hb && !creative) hb.n++;
-            note(`破坏了${MC_BLOCKS[cur].name}`);
-          }
-          renderHot(); syncHud(); draw();
-        });
-        hotEl.addEventListener('click', e => {
-          const s = e.target.closest('.mc-slot');
-          if (!s) return;
-          slot = +s.dataset.i;
-          renderHot();
-        });
-        q('.mc-hud-r').addEventListener('click', e => {
-          const b = e.target.closest('[data-a]');
-          if (!b) return;
-          const a = b.dataset.a;
-          if (a === 'daynight') { nightTarget = nightTarget ? 0 : 1; if (nightTarget) unlockAchievement('a6'); note(nightTarget ? '夜幕降临' : '天亮了'); }
-          else if (a === 'mode') { mode = mode === 'break' ? 'place' : 'break'; note(mode === 'break' ? '左键破坏方块' : '左键放置方块'); }
-          else if (a === 'pause') setPaused(!paused);
-          else if (a === 'reset') { setPaused(false); gen(); placed = broken = 0; note('世界已重新生成'); renderHot(); }
-          syncHud();
-        });
-        pauseEl.addEventListener('click', e => {
-          if (e.target.closest('[data-a="resume"]')) setPaused(false);
-        });
-        const keyOf = e => {
-          const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-          if (k === 'a' || k === 'ArrowLeft') return 'left';
-          if (k === 'd' || k === 'ArrowRight') return 'right';
-          if (k === 'w' || k === 'ArrowUp' || k === ' ') return 'up';
-          if (k === 's' || k === 'ArrowDown') return 'down';
-          return null;
-        };
-        const onKeyDown = e => {
-          if (WM.active() !== w) return;
-          if (e.key === 'Escape') { e.preventDefault(); setPaused(!paused); return; }
-          if (paused) return;
-          const k = keyOf(e);
-          if (k) { keys[k] = true; e.preventDefault(); return; }
-          if (/^[1-8]$/.test(e.key)) { slot = +e.key - 1; renderHot(); }
-        };
-        const onKeyUp = e => { const k = keyOf(e); if (k) keys[k] = false; };
-        const setPadKey = (btn, down) => {
-          if (paused) return;
-          const k = btn && btn.dataset.k;
-          if (k) keys[k] = down;
-          if (btn) btn.classList.toggle('down', down);
-        };
-        pad.addEventListener('pointerdown', e => {
-          const btn = e.target.closest('[data-k]');
-          if (!btn) return;
-          e.preventDefault(); e.stopPropagation();
-          try { btn.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件可能无法捕获 */ }
-          setPadKey(btn, true);
-        });
-        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => pad.addEventListener(ev, e => {
-          const btn = e.target.closest('[data-k]');
-          if (btn) setPadKey(btn, false);
-        }));
-        window.addEventListener('keydown', onKeyDown);
-        window.addEventListener('keyup', onKeyUp);
-        cl.add(() => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); });
-
-        gen();
-        renderHot();
-        syncHud();
-        note('A/D 移动，W 或空格跳跃，鼠标左键破坏，右键放置，数字键 1–8 切换方块');
-        const frame = now => {
-          if (!alive(w)) { raf = 0; return; }
-          const dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
-          last = now;
-          if (!paused) step(dt);
-          draw();
-          syncHud();
-          raf = requestAnimationFrame(frame);
-        };
-        raf = requestAnimationFrame(frame);
-        w.onClose = () => { Object.keys(keys).forEach(k => { keys[k] = false; }); cancelAnimationFrame(raf); clearTimeout(noteTimer); cl.run(); };
       }
     });
   }

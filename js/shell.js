@@ -1132,6 +1132,7 @@
       entryActive = false;
       clearInterval(entryState.timer); clearTimeout(entryState.doneTimer);
       if (host) host.innerHTML = '';
+      Wallpaper.show();
       document.body.classList.remove('locked');
       lkSet('desktop');
       toast('Windows 11', `欢迎回来，${name}。`);

@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const SRC = 'img/wallpaper.jpg';
+  const SRC = 'img/wallpaper.jpg?v=20261221-wallpaper2';
   const THEMES = [
     { id: 'aurora', name: '紫韵流光', hue: 0, sat: 1 },
     { id: 'nebula', name: '星云紫', hue: 26, sat: 1.06 },
@@ -25,8 +25,13 @@
     img.decoding = 'async';
     img.onload = () => {
       imgReady = true;
-      if (revealed) { render(); document.body.classList.add('wallpaper-ready'); }
+      if (revealed) { document.body.classList.add('wallpaper-ready'); try { render(); } catch (e) { console.warn('壁纸绘制失败，使用 CSS 背景', e); } }
       document.querySelectorAll('canvas[data-wp]').forEach(cv => preview(cv, cv.dataset.wp));
+    };
+    img.onerror = () => {
+      // 图片加载失败时仍显示桌面（由 CSS 背景兜底），并尝试绕过缓存重试一次。
+      document.body.classList.add('wallpaper-ready');
+      if (!img.__retried) { img.__retried = true; img.src = SRC + '&retry=' + Date.now(); }
     };
     img.src = SRC;
   }
@@ -77,43 +82,57 @@
       return;
     }
     // 主题色相：先绘制到临时画布，再逐像素做色相变换
-    const tmp = document.createElement('canvas');
-    tmp.width = w; tmp.height = h;
-    const tc = tmp.getContext('2d');
-    tc.imageSmoothingEnabled = true;
-    tc.imageSmoothingQuality = 'high';
-    tc.drawImage(img, dx, dy, dw, dh);
-    const id = tc.getImageData(0, 0, w, h), d = id.data;
-    const m = hueMatrix(th.hue, th.sat);
-    for (let i = 0; i < d.length; i += 4) {
-      const r = d[i], g = d[i + 1], b = d[i + 2];
-      d[i] = Math.max(0, Math.min(255, r * m[0] + g * m[1] + b * m[2]));
-      d[i + 1] = Math.max(0, Math.min(255, r * m[3] + g * m[4] + b * m[5]));
-      d[i + 2] = Math.max(0, Math.min(255, r * m[6] + g * m[7] + b * m[8]));
+    try {
+      const tmp = document.createElement('canvas');
+      tmp.width = w; tmp.height = h;
+      const tc = tmp.getContext('2d');
+      tc.imageSmoothingEnabled = true;
+      tc.imageSmoothingQuality = 'high';
+      tc.drawImage(img, dx, dy, dw, dh);
+      const id = tc.getImageData(0, 0, w, h), d = id.data;
+      const m = hueMatrix(th.hue, th.sat);
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], g = d[i + 1], b = d[i + 2];
+        d[i] = Math.max(0, Math.min(255, r * m[0] + g * m[1] + b * m[2]));
+        d[i + 1] = Math.max(0, Math.min(255, r * m[3] + g * m[4] + b * m[5]));
+        d[i + 2] = Math.max(0, Math.min(255, r * m[6] + g * m[7] + b * m[8]));
+      }
+      tc.putImageData(id, 0, 0);
+      c.drawImage(tmp, 0, 0);
+    } catch (_) {
+      // 像素处理不可用时退回原图，保证壁纸始终可见。
+      c.drawImage(img, dx, dy, dw, dh);
     }
-    tc.putImageData(id, 0, 0);
-    c.drawImage(tmp, 0, 0);
   }
 
   function render() {
     if (!revealed) return;
     const cv = document.getElementById('wallpaper');
     if (!cv) return;
+    if (!innerWidth || !innerHeight) return;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
     let w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
     const maxPx = 2.4e6;
     if (w * h > maxPx) { const k = Math.sqrt(maxPx / (w * h)); w = Math.round(w * k); h = Math.round(h * k); }
-    draw(cv, current, w, h);
+    if (w < 1 || h < 1) return;
+    try {
+      draw(cv, current, w, h);
+    } catch (e) {
+      console.warn('壁纸绘制失败，保留 CSS 背景', e);
+      return;
+    }
 
     // Mica：缩到 1/24 后拉伸，天然模糊
-    const small = document.createElement('canvas');
-    small.width = Math.max(48, Math.round(innerWidth / 24));
-    small.height = Math.max(27, Math.round(innerHeight / 24));
-    const sc = small.getContext('2d');
-    sc.imageSmoothingEnabled = true;
-    sc.imageSmoothingQuality = 'high';
-    sc.drawImage(cv, 0, 0, small.width, small.height);
-    document.documentElement.style.setProperty('--mica-bg', `url(${small.toDataURL('image/jpeg', 0.85)})`);
+    try {
+      const small = document.createElement('canvas');
+      small.width = Math.max(48, Math.round(innerWidth / 24));
+      small.height = Math.max(27, Math.round(innerHeight / 24));
+      const sc = small.getContext('2d');
+      sc.imageSmoothingEnabled = true;
+      sc.imageSmoothingQuality = 'high';
+      sc.drawImage(cv, 0, 0, small.width, small.height);
+      document.documentElement.style.setProperty('--mica-bg', `url(${small.toDataURL('image/jpeg', 0.85)})`);
+    } catch (_) {}
   }
 
   function apply(id) {
@@ -125,9 +144,10 @@
 
   function show() {
     revealed = true;
+    // CSS 壁纸作为兜底立即显示；canvas 加载/绘制完成后叠加主题效果。
+    document.body.classList.add('wallpaper-ready');
     if (imgReady) {
-      render();
-      document.body.classList.add('wallpaper-ready');
+      try { render(); } catch (e) { console.warn('壁纸绘制失败，使用 CSS 背景', e); }
     } else {
       loadImage();
     }
