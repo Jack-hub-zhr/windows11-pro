@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const SRC = 'img/wallpaper.jpg?v=20261221-wallpaper2';
+  const SRC = 'img/wallpaper.jpg?v=20261224-mc5';
   const THEMES = [
     { id: 'aurora', name: '紫韵流光', hue: 0, sat: 1 },
     { id: 'nebula', name: '星云紫', hue: 26, sat: 1.06 },
@@ -142,8 +142,18 @@
     return t;
   }
 
+  // 读取用户在“设置 → 个性化”里选择的壁纸主题，避免刷新后被重置为默认主题
+  function savedTheme() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('win11-web-apps-v2') || '{}');
+      return THEMES.find(x => x.id === (raw && raw.wallpaper)) || null;
+    } catch (_) { return null; }
+  }
+
   function show() {
     revealed = true;
+    const st = savedTheme();
+    if (st) current = st;
     // CSS 壁纸作为兜底立即显示；canvas 加载/绘制完成后叠加主题效果。
     document.body.classList.add('wallpaper-ready');
     if (imgReady) {

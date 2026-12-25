@@ -20,6 +20,18 @@
   const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const key3 = (x, y, z) => `${x},${y},${z}`;
   const key2 = (x, z) => `${x},${z}`;
+  // 兼容部分 WebView / 旧浏览器不提供 KeyboardEvent.code 的情况
+  function keyCodeOf(e) {
+    if (e.code) return e.code;
+    const k = e.key;
+    if (!k) return '';
+    if (k === ' ' || k === 'Spacebar') return 'Space';
+    if (k.length === 1) {
+      if (/[a-z]/i.test(k)) return 'Key' + k.toUpperCase();
+      if (/[0-9]/.test(k)) return 'Digit' + k;
+    }
+    return k;
+  }
 
   function hashSeed(text) {
     let h = 2166136261 >>> 0;
@@ -139,7 +151,7 @@
     const id = +k, t = TYPES[id];
     if (id === 10) return; // 水不可作为物品
     if (id === 13) return; // 基岩
-    ITEMS[id] = { name: t.name, stack: 64, place: id, tile: t.top || t.side, type: t };
+    ITEMS[id] = { name: t.name, stack: 64, place: id, tile: t.top != null ? t.top : t.side, type: t };
   });
 
   const TOOL_MATS = {
@@ -203,6 +215,7 @@
   addShaped(['CCC', 'C C', 'CCC'], { C: B.COBBLE }, B.FURNACE, 1, true); // 熔炉
   addShaped(['CC', 'CC'], { C: B.COBBLE }, B.STONE_BRICKS, 4); // 石砖（简化）
   addShaped(['C', 'S'], { C: 101, S: 100 }, B.TORCH, 4); // 火把
+  addShaped(['SS', 'SS'], { S: B.SAND }, B.SANDSTONE, 1); // 砂岩
   addShaped(['WWW', 'PPP'], { W: 117, P: B.PLANKS }, B.BED, 1, true); // 床
   const TOOL_KEY_BY_MAT = { wood: B.PLANKS, stone: B.COBBLE, iron: 103, diamond: 106 };
   Object.keys(TOOL_MATS).forEach(mat => {
@@ -354,7 +367,7 @@
       c.clearRect(ox, 0, 16, 16);
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const r = rnd(x, y, seed);
-        if (r < .18) continue;
+        if (r < .055) continue;
         const r2 = rnd(x + 3, y + 7, seed + 11);
         c.fillStyle = colors[Math.min(colors.length - 1, Math.floor(r2 * colors.length))];
         c.fillRect(ox + x, y, 1, 1);
@@ -645,7 +658,7 @@
     }
     const block = it.place && TYPES[it.place];
     if (block && !block.cross) {
-      const top = tileCanvas(block.top || block.side), side = tileCanvas(block.side);
+      const top = tileCanvas(block.top != null ? block.top : block.side), side = tileCanvas(block.side);
       const face = (corners, transform, overlay) => {
         c.save();
         c.beginPath();
@@ -1528,6 +1541,8 @@
       this.broken = 0; this.placed = 0; this.playtime = 0;
       this.keys = Object.create(null);
       this.touchMove = { x: 0, y: 0 };
+      this.touchJump = false; this.touchDown = false;
+      this.jumpRequested = false;
       this.yaw = 0; this.pitch = -.08;
       this.player = { x: .5, y: 30, z: .5, vx: 0, vy: 0, vz: 0, onGround: false, flying: this.creative };
       this.savedPlayer = null;
@@ -1641,7 +1656,7 @@
       this.renderer.domElement.setAttribute('aria-label', 'Minecraft 1.21.4 世界');
       this.container.prepend(this.renderer.domElement);
       this.atlas = makeAtlas();
-      this.material = new THREE.MeshLambertMaterial({ map: this.atlas, vertexColors: true, alphaTest: .5, side: THREE.FrontSide });
+      this.material = new THREE.MeshLambertMaterial({ map: this.atlas, vertexColors: true, alphaTest: .5, side: THREE.DoubleSide });
       this.transMaterial = new THREE.MeshLambertMaterial({ map: this.atlas, vertexColors: true, transparent: true, opacity: 1, depthWrite: false, alphaTest: .01, side: THREE.FrontSide });
       this.hemi = new THREE.HemisphereLight(0xdcefff, 0x5d674b, 1.55);
       scene.add(this.hemi);
@@ -1650,6 +1665,8 @@
       this.sunLight.target = this.sunTarget; scene.add(this.sunLight);
       this.moonLight = new THREE.DirectionalLight(0x9fb6ff, .35);
       this.moonLight.position.set(-.5, .8, -.3); scene.add(this.moonLight);
+      this.torchLight = new THREE.PointLight(0xffc477, 0, 15, 2);
+      scene.add(this.torchLight);
 
       // 天空穹顶
       this.skyUniforms = {
@@ -1667,9 +1684,9 @@
       this.skyDome.renderOrder = -10; this.skyDome.frustumCulled = false;
       scene.add(this.skyDome);
       this.skyGroup = new THREE.Group(); scene.add(this.skyGroup);
-      this.sunMesh = new THREE.Mesh(new THREE.PlaneGeometry(28, 28), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('sun'), transparent: true, depthWrite: false, depthTest: false, fog: false }));
+      this.sunMesh = new THREE.Mesh(new THREE.PlaneGeometry(19, 19), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('sun'), transparent: true, depthWrite: false, depthTest: false, fog: false }));
       this.sunMesh.renderOrder = -9; this.sunMesh.frustumCulled = false; this.skyGroup.add(this.sunMesh);
-      this.moonMesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('moon'), transparent: true, depthWrite: false, depthTest: false, fog: false }));
+      this.moonMesh = new THREE.Mesh(new THREE.PlaneGeometry(17, 17), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('moon'), transparent: true, depthWrite: false, depthTest: false, fog: false }));
       this.moonMesh.renderOrder = -9; this.moonMesh.frustumCulled = false; this.skyGroup.add(this.moonMesh);
       const starGeo = new THREE.BufferGeometry();
       const starPos = [];
@@ -1708,7 +1725,7 @@
       this.handBaseY = -.47; this.handBaseX = .56; this.handBaseZ = -.82;
       this.rebuildHeld();
 
-      scene.fog = new THREE.Fog(0xa9d6f2, this.renderDistance * CHUNK * .48, this.renderDistance * CHUNK * 1.05);
+      scene.fog = new THREE.Fog(0xa9d6f2, (this.renderDistance * CHUNK - 3) * .55, this.renderDistance * CHUNK - 3);
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.container);
       this.resize();
@@ -1734,7 +1751,7 @@
         const block = it && it.place && TYPES[it.place];
         if (block && !block.cross) {
           const t = TYPES[it.place];
-          const side = this.heldMaterial(t.side), top = this.heldMaterial(t.top || t.side), bottom = this.heldMaterial(t.bottom || t.side);
+          const side = this.heldMaterial(t.side), top = this.heldMaterial(t.top != null ? t.top : t.side), bottom = this.heldMaterial(t.bottom != null ? t.bottom : t.side);
           mesh = new THREE.Mesh(new THREE.BoxGeometry(.25, .25, .25), [side, side, top, bottom, side, side]);
           mesh.rotation.set(-.18, .68, .08);
           mesh.position.set(.02, 0, 0);
@@ -1797,8 +1814,8 @@
       const pushQuad = (arr, x, y, z, id, face, target) => {
         const type = TYPES[id];
         let tile = type.side;
-        if (face.d[1] === 1) tile = type.top || type.side;
-        else if (face.d[1] === -1) tile = type.bottom || type.side;
+        if (face.d[1] === 1) tile = type.top != null ? type.top : type.side;
+        else if (face.d[1] === -1) tile = type.bottom != null ? type.bottom : type.side;
         else if (type.front && face.d[2] === 1) tile = type.front;
         const P = target === 'trans' ? tPositions : positions;
         const N = target === 'trans' ? tNormals : normals;
@@ -1916,7 +1933,7 @@
       const k = key2(cx, cz);
       const r = this.renderDistance;
       if (!force && k === this.currentChunk) {
-        let budget = 2;
+        let budget = 4;
         for (const c of this.world.chunks.values()) {
           if (c.dirty && budget-- > 0) this.buildChunk(c);
         }
@@ -1924,13 +1941,12 @@
       }
       this.currentChunk = k;
       const wanted = [];
+      // 方形区块范围（和 MC 一样），保证渲染边界整齐，树冠不会被边缘区块裁掉
       for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
-        const d = dx * dx + dz * dz;
-        if (d > (r + .4) * (r + .4)) continue;
-        wanted.push({ cx: cx + dx, cz: cz + dz, d });
+        wanted.push({ cx: cx + dx, cz: cz + dz, d: dx * dx + dz * dz });
       }
       wanted.sort((a, b) => a.d - b.d);
-      let budget = force ? Math.min(22, wanted.length) : 2;
+      let budget = force ? Math.min(30, wanted.length) : 4;
       for (const w of wanted) {
         const c = this.world.chunk(w.cx, w.cz);
         if (c.dirty && budget-- > 0) this.buildChunk(c);
@@ -2796,6 +2812,7 @@
       p.vx += (vx - p.vx) * Math.min(1, accel * dt);
       p.vz += (vz - p.vz) * Math.min(1, accel * dt);
       const jumpHeld = !!(keys.Space || this.touchJump);
+      const jumpWanted = jumpHeld || this.jumpRequested;
       if (flying) {
         const up = jumpHeld ? 1 : 0, down = sneakHeld || this.touchDown ? 1 : 0;
         p.vy += ((up - down) * 6.2 - p.vy) * Math.min(1, 12 * dt);
@@ -2804,10 +2821,12 @@
         p.vy -= 8 * dt;
         if (jumpHeld) p.vy += 26 * dt;
         p.vy = clamp(p.vy, -4, 3.2);
+        // 浅水（脚在水中、身体露出水面）时可以像岸上一样起跳离开水面
+        if (jumpWanted && p.onGround && midId !== B.WATER) { p.vy = 7.4; p.onGround = false; }
         p.fallMax = null;
       } else {
         p.vy = Math.max(-42, p.vy - 28 * dt);
-        if (jumpHeld && p.onGround) { p.vy = 8.4; p.onGround = false; }
+        if (jumpWanted && p.onGround) { p.vy = 8.4; p.onGround = false; }
       }
       const prevX = p.x, prevZ = p.z;
       const wasGround = p.onGround;
@@ -2820,10 +2839,12 @@
       this.movePlayerAxis('z', dz);
       p.onGround = false;
       this.movePlayerAxis('y', p.vy * dt);
-      if (!flying && !this.inWater) {
+      if (!flying) {
         const belowId = this.world.get(Math.floor(p.x), Math.floor(p.y - .08), Math.floor(p.z));
         if (isSolidId(belowId) && p.vy <= 0) p.onGround = true;
       }
+      // 每帧消费一次跳跃请求：低帧率下快速点按空格 / 跳跃键也不会丢失
+      this.jumpRequested = false;
       if (!flying && !p.flying && !this.inWater) {
         if (!p.onGround) { if (p.fallMax == null || p.y > p.fallMax) p.fallMax = p.y; }
         else {
@@ -2923,6 +2944,7 @@
       if (screen !== null) {
         this.keys = Object.create(null);
         this.touchMove = { x: 0, y: 0 }; this.touchJump = false; this.touchDown = false;
+        this.jumpRequested = false; this.sprintLatch = false;
         this.mining = false; this.secondaryHeld = false; this.eating = false;
         if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
         if (this.crackMesh) this.crackMesh.visible = false;
@@ -2950,6 +2972,7 @@
     }
     handleFocusLost() {
       this.keys = Object.create(null); this.touchMove = { x: 0, y: 0 }; this.touchJump = false; this.touchDown = false;
+      this.jumpRequested = false; this.sprintLatch = false;
       if (this.screen === null) this.setScreen('pause');
     }
     openInventory(crafting) {
@@ -3002,43 +3025,49 @@
       const on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); this.handlers.push(() => target.removeEventListener(type, fn, opts)); };
       on(window, 'keydown', e => {
         if (!this.opts.isActive || !this.opts.isActive()) return;
-        if (e.code === 'Escape') {
+        const code = keyCodeOf(e);
+        if (code === 'Escape') {
           if (this.screen === 'inventory' || this.screen === 'crafting' || this.screen === 'furnace') { e.preventDefault(); this.closeScreen(); }
           else if (this.screen === 'pause') { e.preventDefault(); this.start(); }
           else if (this.screen === null) { e.preventDefault(); this.setPaused(true); }
           return;
         }
-        if (e.code === 'KeyE' && !e.repeat) {
+        if (code === 'KeyE' && !e.repeat) {
           if (this.screen === null) { e.preventDefault(); this.openInventory(false); return; }
           if (this.screen === 'inventory' || this.screen === 'crafting' || this.screen === 'furnace') { e.preventDefault(); this.closeScreen(); return; }
         }
-        if (e.code === 'F3') { e.preventDefault(); this.debug = !this.debug; this.opts.onDebug?.(this.debug); return; }
+        if (code === 'F3') { e.preventDefault(); this.debug = !this.debug; this.opts.onDebug?.(this.debug); return; }
         if (this.screen !== null) return;
-        if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(e.code)) e.preventDefault();
-        if (e.code === 'Space' && !e.repeat && this.creative) {
-          const now = performance.now();
-          if (now - (this.lastSpaceTap || 0) < 300) {
-            this.player.flying = !this.player.flying; this.player.vy = 0;
-            this.note(this.player.flying ? '飞行模式开启' : '飞行模式关闭');
-            this.lastSpaceTap = 0;
-          } else this.lastSpaceTap = now;
+        if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight'].includes(code)) e.preventDefault();
+        if (code === 'Space') {
+          // 记录一次跳跃请求，下一帧即使已松开也能起跳
+          this.jumpRequested = true;
+          if (!e.repeat && this.creative) {
+            const now = performance.now();
+            if (now - (this.lastSpaceTap || 0) < 300) {
+              this.player.flying = !this.player.flying; this.player.vy = 0;
+              this.note(this.player.flying ? '飞行模式开启' : '飞行模式关闭');
+              this.lastSpaceTap = 0;
+            } else this.lastSpaceTap = now;
+          }
         }
-        if (e.code === 'KeyF' && !e.repeat && this.creative) {
+        if (code === 'KeyF' && !e.repeat && this.creative) {
           this.player.flying = !this.player.flying; this.player.vy = 0;
           this.note(this.player.flying ? '飞行模式开启' : '飞行模式关闭');
         }
-        if (e.code === 'KeyQ' && !e.repeat) { this.dropSelected(e.ctrlKey); return; }
-        if (/^Digit[1-9]$/.test(e.code)) { this.selectSlot(+e.code.slice(5) - 1); return; }
-        if (e.code === 'KeyW' && !e.repeat) {
+        if (code === 'KeyQ' && !e.repeat) { this.dropSelected(e.ctrlKey); return; }
+        if (/^Digit[1-9]$/.test(code)) { this.selectSlot(+code.slice(5) - 1); return; }
+        if (code === 'KeyW' && !e.repeat) {
           const now = performance.now();
           if (now - (this.lastWTap || 0) < 300) this.sprintLatch = true;
           this.lastWTap = now;
         }
-        this.keys[e.code] = true;
+        this.keys[code] = true;
       });
       on(window, 'keyup', e => {
-        this.keys[e.code] = false;
-        if (e.code === 'KeyW') { this.sprintLatch = false; this.sprinting = false; }
+        const code = keyCodeOf(e);
+        this.keys[code] = false;
+        if (code === 'KeyW') { this.sprintLatch = false; this.sprinting = false; }
       });
       on(window, 'blur', () => { this.handleFocusLost(); });
       on(document, 'pointerlockchange', () => {
@@ -3061,9 +3090,10 @@
         if (!this.opts.isActive || !this.opts.isActive()) return;
         this.opts.onFocus?.();
         if (this.screen !== null) return;
-        if (this.isTouch) {
-          drag = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, time: performance.now(), moved: false, button: e.button };
-          cv.setPointerCapture?.(e.pointerId);
+        const touchPointer = this.isTouch || e.pointerType === 'touch';
+        if (touchPointer) {
+          drag = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, time: performance.now(), moved: false, button: e.button, touch: true };
+          try { cv.setPointerCapture?.(e.pointerId); } catch (_) {}
           return;
         }
         if (document.pointerLockElement === cv) {
@@ -3072,8 +3102,8 @@
           return;
         }
         if (!this.pointerLockUnavailable && !this.hasStarted && e.button === 0) { this.start(); return; }
-        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, time: performance.now(), moved: false, button: e.button };
-        cv.setPointerCapture?.(e.pointerId);
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, time: performance.now(), moved: false, button: e.button, touch: false };
+        try { cv.setPointerCapture?.(e.pointerId); } catch (_) {}
         if (e.button === 0) this.primaryDown();
         else if (e.button === 2) this.secondaryDown();
       });
@@ -3090,7 +3120,7 @@
       const endPointer = e => {
         if (!drag || e.pointerId !== drag.id) return;
         const d = drag; drag = null;
-        if (!this.isTouch) {
+        if (!d.touch) {
           if (d.button === 0) this.primaryUp();
           else if (d.button === 2) this.secondaryUp();
         }
@@ -3102,7 +3132,7 @@
       }, { passive: false });
       this.opts.bindTouch?.({
         move: (x, y) => { this.touchMove.x = x; this.touchMove.y = y; },
-        jump: down => { this.touchJump = down; },
+        jump: down => { this.touchJump = down; if (down) this.jumpRequested = true; },
         down: down => { this.touchDown = down; },
         break: down => { if (this.screen !== null || this.dead) return; if (down) this.primaryDown(); else this.primaryUp(); },
         place: down => { if (this.screen !== null || this.dead) return; if (down) this.secondaryDown(); else this.secondaryUp(); },
@@ -3130,8 +3160,8 @@
       this.skyUniforms.bottomColor.value.copy(hor).multiplyScalar(.72);
       this.scene.background.copy(hor);
       this.scene.fog.color.copy(hor);
-      this.scene.fog.near = this.renderDistance * CHUNK * .5;
-      this.scene.fog.far = this.renderDistance * CHUNK * 1.04;
+      this.scene.fog.far = this.renderDistance * CHUNK - 3;
+      this.scene.fog.near = this.scene.fog.far * .55;
       this.hemi.intensity = .30 + dayFactor * 1.38;
       this.hemi.color.copy(new THREE.Color(0xdcefff).lerp(new THREE.Color(0x9fb2ff), nightFactor));
       this.sunLight.intensity = dayFactor * 2.15;
@@ -3156,6 +3186,23 @@
       this.cloudTex.offset.y = (this.time * 6) % 1;
       this.sunLight.position.set(this.player.x + sunDir.x * 100, this.player.y + sunDir.y * 100, this.player.z + sunDir.z * 100);
       this.sunTarget.position.set(this.player.x, this.player.y, this.player.z);
+      // 火把动态光源：每 0.5s 在玩家附近找最近火把，夜间/洞穴里照亮周围
+      if (this._torchTick == null || performance.now() - this._torchTick > 500) {
+        this._torchTick = performance.now();
+        const px = Math.floor(this.player.x), py = Math.floor(this.player.y), pz = Math.floor(this.player.z);
+        let best = null, bd = 1e9;
+        for (let dy = -4; dy <= 4; dy++) for (let dz = -6; dz <= 6; dz++) for (let dx = -6; dx <= 6; dx++) {
+          if (this.world.get(px + dx, py + dy, pz + dz) === B.TORCH) {
+            const d = dx * dx + dy * dy * 2 + dz * dz;
+            if (d < bd) { bd = d; best = [px + dx + .5, py + dy + .55, pz + dz + .5]; }
+          }
+        }
+        this._torchPos = best;
+      }
+      if (this._torchPos) {
+        this.torchLight.position.set(this._torchPos[0], this._torchPos[1], this._torchPos[2]);
+        this.torchLight.intensity = (0.2 + nightFactor) * 9;
+      } else this.torchLight.intensity = 0;
     }
 
     setRenderDistance(n) {

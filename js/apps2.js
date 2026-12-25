@@ -1688,14 +1688,13 @@ console.log('formatTime(125) =', formatTime(125));
   function createMinecraft() {
     const cfg = mcLoadCfg();
     return WM.create({
-      appId: 'minecraft', title: 'Minecraft 启动器', icon: 'gamepad', width: 960, height: 630, minWidth: 640, minHeight: 450,
+      appId: 'minecraft', title: 'Minecraft', icon: 'gamepad', width: 960, height: 630, minWidth: 640, minHeight: 450,
       content: `<div class="mc-launcher">
         <div class="mc-l-top">
           <div class="mc-l-brand">
             <div class="mc-l-logo"><span>MINECRAFT</span></div>
-            <div class="mc-l-ver">JAVA EDITION · <b>${MC_VERSION}</b> · 单版本</div>
+            <div class="mc-l-ver">选择游戏模式，创建或继续你的世界</div>
           </div>
-          <button class="mc-mbtn mc-mbtn-primary mc-l-play" data-a="play">开始游戏</button>
         </div>
         <div class="mc-l-body">
           <section class="mc-l-col mc-l-worlds">
@@ -1703,17 +1702,17 @@ console.log('formatTime(125) =', formatTime(125));
             <div class="mc-l-world-list"></div>
           </section>
           <section class="mc-l-col mc-l-new">
-            <div class="mc-l-h">创建新世界</div>
+            <div class="mc-l-h">选择模式 · 创建新世界</div>
             <div class="mc-l-form">
+              <div class="mc-l-row">
+                <div class="mc-l-tx"><b>游戏模式</b><span>生存包含生命、饥饿、合成与怪物；创造可飞行并无限放置</span></div>
+                <div class="mc-l-seg" data-k="mode"><button data-v="生存">生存</button><button data-v="创造">创造</button></div>
+              </div>
               <div class="mc-l-row">
                 <div class="mc-l-tx"><b>世界类型</b><span>默认会生成群系、洞穴与结构；超平坦适合建造</span></div>
                 <div class="mc-l-seg mc-l-worldtype" data-k="worldType">
                   <button data-v="default">默认</button><button data-v="flat">超平坦</button><button data-v="islands">群岛</button>
                 </div>
-              </div>
-              <div class="mc-l-row">
-                <div class="mc-l-tx"><b>游戏模式</b><span>生存包含生命、饥饿、合成与怪物；创造可飞行并无限放置</span></div>
-                <div class="mc-l-seg" data-k="mode"><button data-v="生存">生存</button><button data-v="创造">创造</button></div>
               </div>
               <div class="mc-l-row">
                 <div class="mc-l-tx"><b>难度</b><span>影响怪物伤害与刷新；和平模式不生成敌对生物</span></div>
@@ -1740,7 +1739,7 @@ console.log('formatTime(125) =', formatTime(125));
         const renderWorlds = () => {
           const list = mcReadWorlds();
           if (!list.length) {
-            listEl.innerHTML = `<div class="mc-l-empty"><div class="mc-l-empty-ic">${mcIconHTML(1)}</div><b>创建你的第一个世界</b><span>在右侧设置种子与模式，点击“创建并进入世界”开始冒险。</span></div>`;
+            listEl.innerHTML = `<div class="mc-l-empty"><div class="mc-l-empty-ic">${mcIconHTML(1)}</div><b>创建你的第一个世界</b><span>在右侧选择游戏模式与种子，点击“创建并进入世界”开始冒险。</span></div>`;
             return;
           }
           listEl.innerHTML = list.map(entry => {
@@ -2175,7 +2174,8 @@ console.log('formatTime(125) =', formatTime(125));
             };
             stick.addEventListener('pointerdown', e => {
               e.preventDefault(); e.stopPropagation(); stickId = e.pointerId;
-              stick.setPointerCapture && stick.setPointerCapture(e.pointerId); moveStick(e);
+              try { stick.setPointerCapture && stick.setPointerCapture(e.pointerId); } catch (_) {}
+              moveStick(e);
             });
             stick.addEventListener('pointermove', e => { if (e.pointerId === stickId) moveStick(e); });
             const end = e => {
@@ -2190,7 +2190,7 @@ console.log('formatTime(125) =', formatTime(125));
               e.preventDefault(); e.stopPropagation();
               if (type === 'inventory') { if (game && game.screen === null) game.openInventory(false); return; }
               if (type === 'pause') { if (game && game.screen === null) game.setPaused(true); return; }
-              btn.setPointerCapture && btn.setPointerCapture(e.pointerId);
+              try { btn.setPointerCapture && btn.setPointerCapture(e.pointerId); } catch (_) {}
               btn.classList.add('down');
               if (type === 'break') api.break(true);
               else if (type === 'place') api.place(true);

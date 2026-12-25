@@ -204,7 +204,7 @@ svg { display: block; flex: none; }
   background: #07040f;
 }
 body.wallpaper-ready #desktop {
-  background: #07040f url('../img/wallpaper.jpg?v=20261221-wallpaper2') center / cover no-repeat;
+  background: #07040f url('../img/wallpaper.jpg?v=20261224-mc5') center / cover no-repeat;
 }
 
 #wallpaper {
@@ -1249,7 +1249,7 @@ body.locked #tooltip { visibility: hidden; }
 .lk-lock, .lk-signin {
   background:
     linear-gradient(180deg, rgba(22, 18, 52, .38), rgba(22, 18, 52, .16) 42%, rgba(22, 18, 52, .46)),
-    url('../img/wallpaper.jpg?v=20261221-wallpaper2') center / cover no-repeat;
+    url('../img/wallpaper.jpg?v=20261224-mc5') center / cover no-repeat;
 }
 .lk-lock { flex-direction: column; align-items: center; justify-content: center; padding: 0 20px; }
 .lk-lock::before {

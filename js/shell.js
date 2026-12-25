@@ -163,7 +163,7 @@
     { id: 'code', name: 'Visual Studio Code', icon: 'code', key: 'V' },
     { id: 'xbox', name: 'Xbox', icon: 'xbox', key: 'X' },
     { id: 'solitaire', name: 'Microsoft Solitaire Collection', icon: 'cards', key: 'M' },
-    { id: 'minecraft', name: 'Minecraft Launcher', icon: 'minecraft', key: 'M' },
+    { id: 'minecraft', name: 'Minecraft', icon: 'minecraft', key: 'M' },
     { id: 'forza', name: 'Forza Horizon 5', icon: 'forza', key: 'F' },
     { id: 'taskmgr', name: '任务管理器', icon: 'taskmgr', key: 'R' }
   ];
@@ -2336,7 +2336,8 @@
 
   /* ---------------- 全局 ---------------- */
   function init() {
-    Wallpaper.apply('aurora');
+    const savedWp = readStore('wallpaper', null);
+    Wallpaper.apply(savedWp && Wallpaper.THEMES.some(t => t.id === savedWp) ? savedWp : 'aurora');
     addEventListener('resize', () => { clearTimeout(window.__rz); window.__rz = setTimeout(Wallpaper.render, 150); });
     initFx();
     initDesktop();
