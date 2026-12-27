@@ -1,0 +1,167 @@
+/* ==========================================================================
+   Google Material 3 风格动效补充层（叠加在 Win11 外壳与 MC 界面之上）
+   - Material 涟漪（Ripple）/ 按压回弹
+   - Emphasized 曲线：窗口、开始菜单、右键菜单、对话框、Toast、OOBE
+   仅保留动效与交互反馈，配色全部沿用 Windows 原生蓝色主题
+   ========================================================================== */
+:root {
+  --g-ease: cubic-bezier(.2, 0, 0, 1);
+  --g-emph: cubic-bezier(.05, .7, .1, 1);
+  --g-emph-accel: cubic-bezier(.3, 0, .8, .15);
+  --g-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --g-ripple: rgba(255, 255, 255, .34);
+}
+
+/* ---------- Ripple 涟漪 ---------- */
+.g-ripple {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  transform: scale(0);
+  opacity: .5;
+  background: var(--g-ripple);
+  animation: gRipple .58s var(--g-ease) forwards;
+  z-index: 0;
+}
+.g-ripple.g-ripple-dark { background: rgba(0, 0, 0, .22); }
+@keyframes gRipple {
+  0% { transform: scale(0); opacity: .52; }
+  65% { opacity: .26; }
+  100% { transform: scale(1); opacity: 0; }
+}
+
+/* ---------- 可按压元素的弹性回弹 ---------- */
+.dk-btn,
+.dicon,
+.st-pin,
+.st-rec,
+.st-all-item,
+.ctx-item,
+.set-nav-item,
+.mc-mbtn,
+.mc-l-seg button,
+.mc-l-create,
+.mc-l-world-enter,
+.mc-l-world-del,
+.mc-overlay button,
+.mc-touch-btns button,
+.win-caption .cap,
+.win-btn {
+  transition: transform .26s var(--g-spring), background-color .18s var(--g-ease),
+    box-shadow .22s var(--g-ease), color .18s var(--g-ease), opacity .18s var(--g-ease);
+}
+.g-pressed {
+  transform: scale(.955) !important;
+  transition-duration: .09s !important;
+  transition-timing-function: var(--g-ease) !important;
+}
+.dk-btn:hover { transform: translateY(-2px) scale(1.07); }
+.dk-btn:active { transform: scale(.9); }
+.st-pin:hover { transform: translateY(-2px) scale(1.04); }
+.st-pin:active { transform: scale(.94); }
+.dicon:hover { transform: translateY(-2px) scale(1.025); }
+.dicon:active { transform: scale(.95); }
+.mc-mbtn:active,
+.mc-l-create:active,
+.mc-l-seg button:active,
+.mc-overlay button:active,
+.mc-touch-btns button:active { transform: scale(.955); }
+
+/* ---------- 窗口：Material Emphasized 弹性放大 ---------- */
+.win {
+  animation: gWinIn .34s var(--g-emph) both;
+  transition: left .34s var(--g-emph), top .34s var(--g-emph),
+    width .34s var(--g-emph), height .34s var(--g-emph),
+    box-shadow .22s var(--g-ease), border-radius .26s var(--g-emph);
+}
+@keyframes gWinIn {
+  0% { opacity: 0; transform: translateY(22px) scale(.88); }
+  62% { opacity: 1; transform: translateY(-3px) scale(1.014); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.win.is-ready { animation: none; }
+.win.restoring { animation: gWinRestore .34s var(--g-emph) both; }
+@keyframes gWinRestore {
+  0% { opacity: 0; transform: translateY(var(--min-y, 46px)) scale(.82); }
+  62% { opacity: 1; transform: translateY(-4px) scale(1.016); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.win.closing { animation: gWinOut .2s var(--g-emph-accel) both; }
+@keyframes gWinOut {
+  0% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(12px) scale(.88); }
+}
+
+/* ---------- 浮层 / 开始菜单：从锚点弹出 + 轻微过冲 ---------- */
+#start {
+  transition: opacity .2s var(--g-ease), transform .42s var(--g-emph), visibility .42s;
+}
+#start.open { animation: gFlyoutIn .44s var(--g-emph) both; }
+.flyout.open { animation: gFlyoutIn .36s var(--g-emph) both; }
+@keyframes gFlyoutIn {
+  0% { opacity: 0; transform: translateY(26px) scale(.88); }
+  68% { opacity: 1; transform: translateY(-3px) scale(1.012); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ---------- 右键菜单 ---------- */
+.ctx { animation: gCtxIn .28s var(--g-emph) both; }
+@keyframes gCtxIn {
+  0% { opacity: 0; transform: translateY(-6px) scale(.84); }
+  68% { opacity: 1; transform: translateY(1px) scale(1.015); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ---------- 对话框 ---------- */
+.shell-dialog { animation: gDialogIn .4s var(--g-emph) both; }
+@keyframes gDialogIn {
+  0% { opacity: 0; transform: translateY(18px) scale(.84); }
+  66% { opacity: 1; transform: translateY(-3px) scale(1.014); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ---------- Toast ---------- */
+.toast { animation: gToastIn .42s var(--g-emph) both; }
+@keyframes gToastIn {
+  0% { opacity: 0; transform: translateX(44px) scale(.9); }
+  68% { opacity: 1; transform: translateX(-4px) scale(1.01); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+/* ---------- OOBE 共享轴（Shared Axis X）转场 ---------- */
+.ob-step.ob-in { animation: gStepIn .48s var(--g-emph) both; }
+.ob-step.ob-out { animation: gStepOut .28s var(--g-emph-accel) both; }
+@keyframes gStepIn {
+  0% { opacity: 0; transform: translateX(72px) scale(.97); }
+  70% { opacity: 1; transform: translateX(-5px) scale(1); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes gStepOut {
+  0% { opacity: 1; transform: translateX(0) scale(1); }
+  100% { opacity: 0; transform: translateX(-60px) scale(.97); }
+}
+
+/* ---------- Material 开关：滑块拉伸 + 弹性归位 ---------- */
+.switch::after {
+  transition: transform .3s var(--g-spring), width .22s var(--g-ease), background-color .2s var(--g-ease);
+}
+.switch:active::after { width: 17px; }
+.switch.on:active::after { transform: translateX(17px); }
+
+/* ---------- 任务栏应用唤起动效（点击 Dock 时图标轻微弹跳） ---------- */
+@keyframes gDockBounce {
+  0% { transform: translateY(0) scale(1); }
+  35% { transform: translateY(-5px) scale(1.12); }
+  65% { transform: translateY(1px) scale(.97); }
+  100% { transform: translateY(0) scale(1); }
+}
+.dk-btn.g-bounce { animation: gDockBounce .46s var(--g-emph); }
+
+@media (prefers-reduced-motion: reduce) {
+  .win, .win.restoring, .win.closing, #start.open, .flyout.open,
+  .ctx, .shell-dialog, .toast, .ob-step.ob-in, .ob-step.ob-out,
+  .dk-btn, .dicon, .st-pin, .mc-mbtn, .g-ripple {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+  }
+}

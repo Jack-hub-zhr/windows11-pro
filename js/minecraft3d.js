@@ -1684,9 +1684,9 @@
       this.skyDome.renderOrder = -10; this.skyDome.frustumCulled = false;
       scene.add(this.skyDome);
       this.skyGroup = new THREE.Group(); scene.add(this.skyGroup);
-      this.sunMesh = new THREE.Mesh(new THREE.PlaneGeometry(19, 19), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('sun'), transparent: true, depthWrite: false, depthTest: false, fog: false }));
+      this.sunMesh = new THREE.Mesh(new THREE.PlaneGeometry(19, 19), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('sun'), transparent: true, depthWrite: false, depthTest: true, fog: false }));
       this.sunMesh.renderOrder = -9; this.sunMesh.frustumCulled = false; this.skyGroup.add(this.sunMesh);
-      this.moonMesh = new THREE.Mesh(new THREE.PlaneGeometry(17, 17), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('moon'), transparent: true, depthWrite: false, depthTest: false, fog: false }));
+      this.moonMesh = new THREE.Mesh(new THREE.PlaneGeometry(17, 17), new THREE.MeshBasicMaterial({ map: makeCelestialTexture('moon'), transparent: true, depthWrite: false, depthTest: true, fog: false }));
       this.moonMesh.renderOrder = -9; this.moonMesh.frustumCulled = false; this.skyGroup.add(this.moonMesh);
       const starGeo = new THREE.BufferGeometry();
       const starPos = [];
@@ -1697,7 +1697,7 @@
         starPos.push(Math.cos(a) * r * 240, y * 240, Math.sin(a) * r * 240);
       }
       starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
-      this.starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: true, transparent: true, opacity: 0, depthWrite: false, depthTest: false, fog: false });
+      this.starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: true, transparent: true, opacity: 0, depthWrite: false, depthTest: true, fog: false });
       this.stars = new THREE.Points(starGeo, this.starMat);
       this.stars.renderOrder = -8; this.stars.frustumCulled = false; this.skyGroup.add(this.stars);
 
@@ -2664,7 +2664,12 @@
       this.audio.breakBlock(type.sound);
       if (hit.id === B.COAL_ORE || hit.id === B.IRON_ORE || hit.id === B.GOLD_ORE || hit.id === B.DIAMOND_ORE) this.addXp(2 + Math.floor(Math.random() * 3));
       if (drops.length) {
-        drops.forEach(d => this.spawnDrop(d.id, d.count, hit.x + .5, hit.y + .65, hit.z + .5, (Math.random() - .5) * 1.8, 2.2, (Math.random() - .5) * 1.8, .4));
+        // 地下/洞穴里挖掉的方块：掉落物直接出现在该列地面等待领取，不悬浮在挖开的位置
+        const col = this.world.column(hit.x, hit.z);
+        const deep = hit.y < col.h;
+        const sy = deep ? Math.max(col.h + 1, col.h < SEA ? SEA + 1 : col.h + 1) : hit.y + .65;
+        drops.forEach(d => this.spawnDrop(d.id, d.count, hit.x + .5, sy, hit.z + .5,
+          deep ? 0 : (Math.random() - .5) * 1.8, deep ? 0 : 2.2, deep ? 0 : (Math.random() - .5) * 1.8, deep ? .2 : .4));
         if (held && held.tool) this.consumeTool(1);
       }
       this.opts.onAchievement?.('break');
@@ -3097,6 +3102,8 @@
           return;
         }
         if (document.pointerLockElement === cv) {
+          // 指针锁定时也要登记按键状态，松开后立即停止挖掘/使用
+          drag = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, time: performance.now(), moved: true, button: e.button, touch: false, locked: true };
           if (e.button === 0) this.primaryDown();
           else if (e.button === 2) this.secondaryDown();
           return;
@@ -3109,6 +3116,7 @@
       });
       on(cv, 'pointermove', e => {
         if (!drag || e.pointerId !== drag.id) return;
+        if (drag.locked) return;
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 6) drag.moved = true;
         if (!this.dead && this.screen === null) {
@@ -3127,6 +3135,15 @@
       };
       on(cv, 'pointerup', endPointer);
       on(cv, 'pointercancel', endPointer);
+      // 兜底：若 pointerup 没有回到画布（触控板/指针锁定退出等），松开鼠标也必须立即停止挖掘
+      const stopAllUse = () => { if (this.mining) this.primaryUp(); if (this.secondaryHeld) this.secondaryUp(); drag = null; };
+      on(window, 'pointerup', e => {
+        if (this.screen !== null || !this.opts.isActive || !this.opts.isActive()) return;
+        if (e.button === 0) this.primaryUp();
+        else if (e.button === 2) this.secondaryUp();
+      });
+      on(window, 'pointercancel', stopAllUse);
+      on(window, 'blur', stopAllUse);
       on(cv, 'wheel', e => {
         if (this.screen === null && !this.dead) { e.preventDefault(); this.selectSlot(this.slot + (e.deltaY > 0 ? 1 : -1)); }
       }, { passive: false });

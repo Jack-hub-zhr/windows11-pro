@@ -2070,15 +2070,18 @@ console.log('formatTime(125) =', formatTime(125));
           const grid = game.craftingGrid || [];
           const res = Minecraft3D.matchRecipe(grid, size);
           if (!res) return;
-          const max = (Minecraft3D.ITEMS[res.id] && Minecraft3D.ITEMS[res.id].stack) || 64;
-          if (invCursor && (invCursor.id !== res.id || invCursor.count + res.count > max)) return;
           for (let i = 0; i < grid.length; i++) {
             const s = grid[i]; if (!s) continue;
             s.count--;
             if (s.count <= 0) grid[i] = null;
           }
-          if (invCursor) invCursor.count += res.count;
-          else invCursor = { id: res.id, count: res.count };
+          // 合成结果直接进入背包（即使光标上正拿着剩余材料也能正常合成）
+          const left = game.addItem(res.id, res.count);
+          if (left > 0) {
+            if (invCursor && invCursor.id === res.id) invCursor.count += left;
+            else if (!invCursor) invCursor = { id: res.id, count: left };
+            else game.spawnDrop(res.id, left, game.player.x, game.player.y + 1, game.player.z, 0, 2, 0, .8);
+          }
           game.audio && game.audio.craft && game.audio.craft();
           afterInvChange();
         };
@@ -2107,7 +2110,18 @@ console.log('formatTime(125) =', formatTime(125));
           const cur = ref.get();
           const max = id => (Minecraft3D.ITEMS[id] && Minecraft3D.ITEMS[id].stack) || 64;
           if (invCursor) {
-            if (!cur) ref.set({ id: invCursor.id, count: invCursor.count });
+            if (right) {
+              // 拿着物品右键：每次放 1 个到格子里（MC 的逐个摆放方式）
+              if (!cur) {
+                ref.set({ id: invCursor.id, count: 1 });
+                invCursor.count--;
+                if (invCursor.count <= 0) invCursor = null;
+              } else if (cur.id === invCursor.id && cur.count < max(cur.id)) {
+                cur.count++;
+                invCursor.count--;
+                if (invCursor.count <= 0) invCursor = null;
+              } else return;
+            } else if (!cur) ref.set({ id: invCursor.id, count: invCursor.count });
             else if (cur.id === invCursor.id && cur.count < max(cur.id)) {
               const add = Math.min(max(cur.id) - cur.count, invCursor.count);
               cur.count += add; invCursor.count -= add;
@@ -2155,7 +2169,14 @@ console.log('formatTime(125) =', formatTime(125));
           optionsEl.hidden = false;
           stage.classList.toggle('playing', screen === null);
           stage.classList.toggle('creative', !!game.creative);
-          if (screen !== 'inventory' && screen !== 'crafting' && screen !== 'furnace') invCursor = null;
+          if (screen !== 'inventory' && screen !== 'crafting' && screen !== 'furnace') {
+            // 关闭界面时把光标上的物品放回背包，避免合成出来的东西消失
+            if (invCursor && game) {
+              const left = game.addItem(invCursor.id, invCursor.count);
+              if (left > 0) game.spawnDrop(invCursor.id, left, game.player.x, game.player.y + 1, game.player.z, 0, 2, 0, .8);
+            }
+            invCursor = null;
+          }
           renderHotbar(); renderStatus(); updateCursor();
           if (screen === 'inventory' || screen === 'crafting') renderInventory();
           if (screen === 'furnace') renderFurnace();
