@@ -281,6 +281,12 @@
       `<path d="${page}" fill="#F4F6F9"/><path d="M17.6 3.6V11H25z" fill="#C9D0D9"/>` +
       `<rect x="9.4" y="14.6" width="12.4" height="1.9" rx=".95" fill="#9AA3AF"/><rect x="9.4" y="18.8" width="12.4" height="1.9" rx=".95" fill="#9AA3AF"/><rect x="9.4" y="23" width="7.6" height="1.9" rx=".95" fill="#9AA3AF"/>`
     ),
+    html: A(
+      '',
+      `<path d="${page}" fill="#F4F6F9"/><path d="M17.6 3.6V11H25z" fill="#C9D0D9"/>` +
+      `<rect x="7.4" y="13.2" width="17.2" height="11.4" rx="2" fill="#0A64C8"/>` +
+      `<path d="M12.8 16.2l-2.8 2.7 2.8 2.7M19.2 16.2l2.8 2.7-2.8 2.7M16.9 15.6l-1.8 6.6" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
+    ),
     img: A(
       '',
       `<path d="${page}" fill="#F4F6F9"/><path d="M17.6 3.6V11H25z" fill="#C9D0D9"/>` +

@@ -1215,7 +1215,7 @@
     wins.forEach(w => { if (!order.includes(w.appId)) order.push(w.appId); });
     const active = WM.active();
     const apps = order.map(id => {
-      const a = APP[id] || { icon: 'folder', name: id };
+      const a = APP[id] || (id === 'win11html' ? { icon: 'html', name: 'windows11.html' } : { icon: 'folder', name: id });
       const list = wins.filter(w => w.appId === id);
       const currentList = list.filter(w => deskOf(w) === activeDesk);
       const isActive = active && active.appId === id && deskOf(active) === activeDesk;
@@ -1920,10 +1920,37 @@
   const deskFS = () => FSUtil.userDir().children['桌面'];
   const fileIcon = n => n.type === 'folder' ? 'folder' : ({ txt: 'txt', doc: 'doc', xls: 'doc', img: 'img', zip: 'zip', pdf: 'doc', exe: 'doc' }[n.kind] || 'txt');
 
+  /* 桌面上的 windows11.html：打开后就是 Win11 自己（嵌套桌面），里面还有同一个文件，可无限套娃。
+     每层嵌套带递增的 d 参数，保证 iframe 地址与父文档不同，避免浏览器把递归加载当成重复导航而中断。 */
+  function openWin11Self() {
+    const prev = WM.list().find(w => w.appId === 'win11html');
+    if (prev) { WM.focus(prev); return prev; }
+    const dm = location.search.match(/[?&]d=(\d+)/);
+    const depth = dm ? parseInt(dm[1], 10) || 0 : 0;
+    return WM.create({
+      appId: 'win11html', title: 'windows11.html', icon: 'html',
+      width: Math.min(1000, Math.max(420, innerWidth - 160)),
+      height: Math.min(660, Math.max(300, innerHeight - 150)),
+      minWidth: 360, minHeight: 240,
+      onMount(w, body) {
+        body.style.cssText = 'padding:0;overflow:hidden;background:#000';
+        const frame = el('<iframe class="win11-embed" title="windows11.html"></iframe>');
+        frame.style.cssText = 'width:100%;height:100%;border:0;display:block;background:#000';
+        frame.src = 'index.html?embed=1&d=' + (depth + 1);
+        body.appendChild(frame);
+        w.meta.frame = frame;
+      },
+      onClose(w) { const f = w.meta.frame; if (f) f.src = 'about:blank'; }
+    });
+  }
+  window.Apps = window.Apps || {};
+  window.Apps.win11html = { create: () => openWin11Self(), single: true };
+
   function deskItems() {
     const list = [
       { id: 'recycle', name: '回收站', icon: 'recycle', sys: true, open: () => WM.openApp('explorer', { path: ['trash'] }) },
-      { id: 'thispc', name: '此电脑', icon: 'thispc', sys: true, open: () => WM.openApp('explorer', { path: ['thispc'] }) }
+      { id: 'thispc', name: '此电脑', icon: 'thispc', sys: true, open: () => WM.openApp('explorer', { path: ['thispc'] }) },
+      { id: 'win11html', name: 'windows11.html', icon: 'html', sys: true, open: openWin11Self }
     ];
     APPS.forEach(a => list.push({ id: 'app:' + a.id, name: a.name, icon: a.icon, open: () => openApp(a.id) }));
     EXTRA.forEach(x => list.push(x));
@@ -2350,7 +2377,15 @@
     initWidgets();
     initTouch();
     initLock();
-    initEntry();
+    // 作为桌面 windows11.html 的嵌套窗口（?embed=1）打开时，跳过开机动画与 OOBE，直接显示同一个桌面
+    if (/[?&]embed=1(?:&|$)/.test(location.search)) {
+      entryActive = false;
+      document.body.classList.remove('locked');
+      const entryHost = $('#entry');
+      if (entryHost) entryHost.innerHTML = '';
+      Wallpaper.show();
+      lkSet('desktop');
+    } else initEntry();
     syncShellSettings();
     document.addEventListener('app-settings-external', e => {
       settingsCache = Object.assign({}, diskStore().settings || {});

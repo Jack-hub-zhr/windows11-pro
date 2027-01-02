@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const SRC = 'img/wallpaper.jpg?v=20261227-f3';
+  const SRC = 'img/wallpaper.jpg?v=20270102-w1';
   const THEMES = [
     { id: 'aurora', name: '紫韵流光', hue: 0, sat: 1 },
     { id: 'nebula', name: '星云紫', hue: 26, sat: 1.06 },
